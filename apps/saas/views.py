@@ -44,6 +44,7 @@ from apps.saas.serializers import (
     PlatformPaymentSerializer,
     PlatformVoidSerializer,
     ResetOwnerPasswordSerializer,
+    UpdateOwnerSerializer,
     UsageSerializer,
     billing_status,
 )
@@ -276,6 +277,28 @@ class OrganizationViewSet(
         revoke_all_sessions(owner)
         record(request, Event.RESET_PASSWORD, organization, owner)
         return Response(IssuedPasswordSerializer({"username": owner.username, "password": password}).data)
+
+    @extend_schema(request=UpdateOwnerSerializer, responses={200: OrganizationDetailSerializer})
+    @action(detail=True, methods=["post"], url_path="update-owner")
+    def update_owner(self, request, pk=None):
+        organization = self.get_object()
+        params = UpdateOwnerSerializer(data=request.data)
+        params.is_valid(raise_exception=True)
+        data = params.validated_data
+        owner = organization.owners.filter(pk=data.pop("owner")).first()
+        if owner is None:
+            raise ValidationError({"owner": "Not an owner of this organization."}, code="invalid")
+        # One login can reach several customers; renaming it here would change it
+        # for a customer this request is not about, so that stays a manual job.
+        foreign_clinics = owner.memberships.exclude(clinic__organization=organization)
+        if owner.owned_organizations.exclude(pk=organization.pk).exists() or foreign_clinics.exists():
+            raise ValidationError({"owner": "This login is shared with another customer."}, code="shared")
+        for field, value in data.items():
+            setattr(owner, field, value)
+        if data:
+            owner.save(update_fields=[*data, "updated_at"])
+            record(request, Event.UPDATE, organization, owner)
+        return Response(self._detail(organization))
 
     @extend_schema(responses={200: UsageSerializer})
     @action(detail=True, methods=["get"])

@@ -421,3 +421,50 @@ def test_staff_and_customers_without_a_contract_can_still_change_theirs(world):
     Contract.objects.create(organization=world.org, owner_can_change_password=False)
     admin = world.client(world.admin_a)
     assert admin.get("/api/v1/auth/me/").json()["can_change_password"] is True
+
+
+def test_update_owner_login_and_name(platform, world):
+    url = f"{BASE}/organizations/{world.org.pk}/update-owner/"
+    response = platform.post(
+        url, {"owner": str(world.owner.pk), "username": "new_owner", "full_name": "New Name"}, format="json"
+    )
+    assert response.status_code == 200, response.content
+    world.owner.refresh_from_db()
+    assert (world.owner.username, world.owner.full_name) == ("new_owner", "New Name")
+    # The password is untouched, so the owner signs in with the new login and the old password.
+    assert world.owner.check_password(PASSWORD)
+
+
+def test_update_owner_rejects_a_taken_username_and_non_owners(platform, world):
+    url = f"{BASE}/organizations/{world.org.pk}/update-owner/"
+    taken = platform.post(
+        url, {"owner": str(world.owner.pk), "username": world.other_admin.user.username.upper()}, format="json"
+    )
+    assert taken.status_code == 400
+    assert taken.json()["errors"] == {"username": "duplicate"}
+    stranger = platform.post(url, {"owner": str(world.other_admin.user.pk), "username": "x_user"}, format="json")
+    assert stranger.status_code == 400
+
+
+def test_update_owner_refuses_a_login_shared_with_another_customer(platform, world):
+    other = Organization.objects.create(name="Other")
+    other.owners.add(world.owner)
+    response = platform.post(
+        f"{BASE}/organizations/{world.org.pk}/update-owner/",
+        {"owner": str(world.owner.pk), "username": "renamed"},
+        format="json",
+    )
+    assert response.status_code == 400
+    world.owner.refresh_from_db()
+    assert world.owner.username == "owner"
+
+
+def test_clinic_tokens_cannot_update_owners(world):
+    api = APIClient()
+    api.force_authenticate(world.owner)
+    response = api.post(
+        f"{BASE}/organizations/{world.org.pk}/update-owner/",
+        {"owner": str(world.owner.pk), "username": "hijack"},
+        format="json",
+    )
+    assert response.status_code in (401, 403)
