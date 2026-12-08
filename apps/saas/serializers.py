@@ -179,6 +179,21 @@ class ResetOwnerPasswordSerializer(serializers.Serializer):
     password = serializers.CharField(required=False, allow_blank=True, trim_whitespace=False)
 
 
+class UpdateOwnerSerializer(serializers.Serializer):
+    owner = serializers.UUIDField()
+    username = serializers.CharField(max_length=150, required=False)
+    full_name = serializers.CharField(max_length=255, required=False)
+    phone_number = serializers.CharField(max_length=16, required=False, allow_blank=True, validators=[validate_phone])
+
+    def validate(self, attrs):
+        username = attrs.get("username")
+        if username is not None:
+            taken = User.objects.filter(username__iexact=username).exclude(pk=attrs["owner"])
+            if taken.exists():
+                raise serializers.ValidationError({"username": "This username is taken."}, code="duplicate")
+        return attrs
+
+
 class IssuedPasswordSerializer(serializers.Serializer):
     username = serializers.CharField()
     password = serializers.CharField()
