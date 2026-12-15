@@ -452,3 +452,19 @@ def test_merge_dry_run_saves_nothing_and_needs_into(v1_source, panel_org):
     assert not Patient.objects.exists()
     with pytest.raises(CommandError):
         call_command("import_v1", "--source", v1_source, "--clinic", "2", "--merge", stdout=StringIO())
+
+
+def test_branch_picks_one_of_several_and_unknown_branch_is_refused(v1_source, panel_org):
+    from apps.tenancy.models import Clinic
+
+    second = Clinic.objects.create(organization=panel_org, name="Second")
+    first = panel_org.clinics.exclude(pk=second.pk).get()
+    with pytest.raises(CommandError):
+        _merge(v1_source, panel_org)
+    with pytest.raises(CommandError):
+        _merge(v1_source, panel_org, "--branch", "00000000-0000-0000-0000-000000000000")
+
+    _merge(v1_source, panel_org, "--branch", str(first.pk), "--commit")
+
+    assert Patient.objects.filter(clinic=first).exists()
+    assert not Patient.objects.filter(clinic=second).exists()
