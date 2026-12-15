@@ -354,3 +354,101 @@ def test_importing_twice_into_the_same_organization_is_refused(archive_source, p
 def test_into_needs_a_known_organization(archive_source, panel_org):
     with pytest.raises(CommandError):
         call_command("import_v1", "--source", archive_source, "--into", "not-a-uuid", stdout=StringIO())
+
+
+# -- merge: a later v1 dump into an organization that already holds an earlier import --
+
+
+def _merge(conninfo, org, *extra) -> str:
+    out = StringIO()
+    call_command(
+        "import_v1", "--source", conninfo, "--clinic", "2", "--into", str(org.pk), "--merge", *extra, stdout=out
+    )
+    return out.getvalue()
+
+
+def _earlier_import(v1_source, panel_org):
+    """First import (plain, into the panel org's own clinic) as the November run did."""
+    from apps.saas.v1_import import import_clinic
+
+    import_clinic(v1_source, 2, into=str(panel_org.pk), commit=True)
+
+
+def test_merge_into_an_earlier_import_adds_nothing_twice(v1_source, panel_org):
+    _earlier_import(v1_source, panel_org)
+    before = {m.__name__: m.objects.count() for m in (Patient, Procedure, Payment, Appointment, Prescription)}
+
+    output = _merge(v1_source, panel_org, "--commit")
+
+    assert {m.__name__: m.objects.count() for m in (Patient, Procedure, Payment, Appointment, Prescription)} == before
+    assert "patients_already_there: 2" in output
+    assert "procedures_already_there" in output
+    assert "payments_added_to_old_treatments" not in output
+
+
+def test_merge_adds_new_rows_and_the_extra_payment(v1_source, panel_org):
+    _earlier_import(v1_source, panel_org)
+    paid_before = sum(p.amount for p in Payment.objects.all())
+    patients_before = Patient.objects.count()
+    with connection.cursor() as cur:
+        cur.execute("set search_path = v1src")
+        cur.execute(
+            "insert into authentication_user (id, username, full_name, phone_number, role, is_active, created_at,"
+            " clinic_id) values (15, null, 'Patient New', '+998901110005', 'patient', true, now(), 10)"
+        )
+        cur.execute(
+            "insert into clinic_treatment values (7, now(), 80000, 80000, null, %s, null, 11, 15, 1, 'completed', 10)",
+            (PAST,),
+        )
+        # Patient One paid 100000 more on treatment 1 after the first import.
+        cur.execute("update clinic_treatment set total_paid = 300000 where id = 1")
+        cur.execute("reset search_path")
+
+    output = _merge(v1_source, panel_org, "--commit")
+
+    assert Patient.objects.count() == patients_before + 1
+
+    assert Procedure.objects.filter(unit_price=80000).count() == 1
+    assert "payments_added_to_old_treatments: 1" in output
+    assert sum(p.amount for p in Payment.objects.all()) == paid_before + 80000 + 100000
+
+    # Repeating the merge is a no-op.
+    again = _merge(v1_source, panel_org, "--commit")
+    assert Patient.objects.count() == patients_before + 1
+    assert "payments_added_to_old_treatments" not in again
+    assert sum(p.amount for p in Payment.objects.all()) == paid_before + 80000 + 100000
+
+
+def test_merge_reuses_hand_entered_staff_services_and_same_person(v1_source, panel_org):
+    from apps.catalog.models import Service
+    from apps.tenancy.models import Specialty
+
+    clinic = panel_org.clinics.get()
+    hand_doctor = User.objects.create_user(username="hand_doc", password=None, full_name="doctor  one")
+    Membership.objects.create(user=hand_doctor, clinic=clinic, role=Membership.Role.DOCTOR)
+    Service.objects.create(clinic=clinic, name="PLOMBA", price=999)
+    Specialty.objects.create(clinic=clinic, name="terapevt")
+    hand_patient = Patient.objects.create(clinic=clinic, full_name="Patient One", phone_number="+998901110003")
+    same_phone_other_name = Patient.objects.create(
+        clinic=clinic, full_name="Someone Else", phone_number="+998901110004"
+    )
+
+    output = _merge(v1_source, panel_org, "--commit")
+
+    assert Membership.objects.filter(clinic=clinic, role=Membership.Role.DOCTOR).count() == 1
+    assert Service.objects.filter(clinic=clinic, name__iexact="plomba").count() == 1
+    assert Specialty.objects.filter(clinic=clinic, name__iexact="terapevt").count() == 1
+    assert Procedure.objects.filter(patient=hand_patient).exists()
+    assert not Procedure.objects.filter(patient=same_phone_other_name).exists()
+    # Patient Two shares a phone with a different name: kept apart, and reported.
+    assert Patient.objects.filter(full_name="Patient Two").exists()
+    assert "patient_phone_shared_different_name_added: 1" in output
+    assert "service_price_differs_kept_current: 1" in output
+
+
+def test_merge_dry_run_saves_nothing_and_needs_into(v1_source, panel_org):
+    output = _merge(v1_source, panel_org)
+    assert "Dry run" in output
+    assert not Patient.objects.exists()
+    with pytest.raises(CommandError):
+        call_command("import_v1", "--source", v1_source, "--clinic", "2", "--merge", stdout=StringIO())

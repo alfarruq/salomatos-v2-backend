@@ -3,6 +3,12 @@
 By default a new organization is created. With `into` the rows go into an
 organization made beforehand in the platform panel, keeping its owner login.
 
+With `merge` the target already holds an earlier import plus hand-entered rows.
+Rows that came from v1 earlier are recognised by the v1 `created_at`, which the
+import copies onto every patient, procedure, appointment and prescription, so a
+re-run adds only what is new and can be repeated. Specialties, services and
+staff are matched by name and reused; nothing in the target is edited or deleted.
+
 A single-clinic source (an older v1 build with no `clinic_clinic` table and no
 tenant columns) is read whole; its staff come in as inactive members, so the
 records stay attributed to them but nobody can sign in as them.
@@ -79,6 +85,10 @@ def normalize_phone(value: str | None) -> str:
         digits = "998" + digits
     candidate = "+" + digits if digits else ""
     return candidate if PHONE_RE.match(candidate) else ""
+
+
+def _name_key(value: str | None) -> str:
+    return " ".join((value or "").lower().split())
 
 
 def _tooth(value) -> int | None:
@@ -233,9 +243,11 @@ class Importer:
         username_prefix: str,
         into: Organization | None = None,
         skip_prescriptions: bool = False,
+        merge: bool = False,
     ):
         self.data = data
         self.into = into
+        self.merge = merge
         self.single = data.get("single_clinic", False)
         self.skip_prescriptions = skip_prescriptions
         self.name = name or data["clinic"]["name"] or (into.name if into else None)
@@ -269,11 +281,14 @@ class Importer:
                 raise V1ImportError("The target organization must have exactly one branch.")
             if not self.into.owners.exists():
                 raise V1ImportError("The target organization has no owner.")
-            # A second run would double every debt and payment.
-            if Patient.objects.filter(clinic=clinics[0]).exists():
+            # A second plain run would double every debt and payment; merge mode recognises its own rows.
+            if not self.merge and Patient.objects.filter(clinic=clinics[0]).exists():
                 raise V1ImportError("The target branch already has patients; refusing to import twice.")
         elif Organization.objects.filter(name=self.name).exists():
             raise V1ImportError("An organization with this name already exists; pass another --name.")
+        if self.merge:
+            # Staff are matched by name or given a free login when they are created.
+            return
         taken = User.objects.filter(username__in=[self._username(u) for u in self._staff()]).values_list(
             "username", flat=True
         )
@@ -364,20 +379,23 @@ class Importer:
     def _specialties(self):
         self.specialties = {}
         by_name = {}
+        existing = {_name_key(s.name): s for s in Specialty.objects.filter(clinic=self.clinic)} if self.merge else {}
         for row in self.data["doctor_types"]:
             key = row["name"].strip()
             if key not in by_name:
                 # v1 dentists join the clinic's built-in dental specialty, not a second one.
-                by_name[key] = (
-                    ensure_dental_specialty(self.clinic)
-                    if looks_dental(key)
-                    else Specialty.objects.create(clinic=self.clinic, name=key)
-                )
+                if looks_dental(key):
+                    by_name[key] = ensure_dental_specialty(self.clinic)
+                elif _name_key(key) in existing:
+                    by_name[key] = existing[_name_key(key)]
+                else:
+                    by_name[key] = Specialty.objects.create(clinic=self.clinic, name=key)
             self.specialties[row["id"]] = by_name[key]
         self.report.counts["specialties"] = len(by_name)
 
     def _staff_members(self, owner_id: int | None):
         self.doctors = {owner_id: self.owner} if owner_id is not None else {}
+        known = self._known_staff() if self.merge else {}
         if self.single:
             for row in self.data["users"]:
                 if row["role"] in ("superadmin", "admin"):
@@ -385,11 +403,16 @@ class Importer:
         for row in self._staff():
             if row["id"] == owner_id:
                 continue
+            match = known.get(_name_key(row["full_name"]))
+            if match is not None:
+                self.doctors[row["id"]] = match
+                self.report.counts["staff_already_there"] += 1
+                continue
             # A history-only import must not hand out working logins (or bot logins) to old staff.
             active = row["is_active"] and not self.single
             # No password: the owner sets each one in Boshqaruv before staff sign in.
             user = User.objects.create_user(
-                username=self._username(row),
+                username=self._free_username(row) if self.merge else self._username(row),
                 password=None,
                 full_name=row["full_name"],
                 phone_number=normalize_phone(row["phone_number"]),
@@ -408,28 +431,68 @@ class Importer:
             self.doctors[row["id"]] = membership
             self.report.counts[f"staff_{role}"] += 1
 
+    def _known_staff(self) -> dict[str, Membership]:
+        known: dict[str, Membership] = {}
+        # Doctors first so a doctor wins over an admin with the same name.
+        for membership in Membership.objects.filter(clinic=self.clinic).select_related("user").order_by("-role"):
+            known.setdefault(_name_key(membership.user.full_name), membership)
+        return known
+
+    def _free_username(self, row: dict) -> str:
+        base = self._username(row)
+        taken = set(User.objects.filter(username__startswith=base).values_list("username", flat=True))
+        username, number = base, 1
+        while username in taken:
+            number += 1
+            username = f"{base}{number}"
+        return username
+
     def _services(self):
         self.services = {}
         self.services_by_name = {}
+        existing = {}
+        if self.merge:
+            for service in Service.objects.filter(clinic=self.clinic).order_by("-is_active"):
+                existing.setdefault(_name_key(service.name), service)
         for row in self.data["treatment_types"]:
-            service = Service.objects.create(
-                clinic=self.clinic,
-                name=row["name"],
-                price=Decimal(row["price"] or 0),
-                specialty=self.specialties.get(row["doctor_type_id"]),
-            )
+            service = existing.get(_name_key(row["name"]))
+            if service is None:
+                service = Service.objects.create(
+                    clinic=self.clinic,
+                    name=row["name"],
+                    price=Decimal(row["price"] or 0),
+                    specialty=self.specialties.get(row["doctor_type_id"]),
+                )
+                self.report.counts["services"] += 1
+            else:
+                self.report.counts["services_already_there"] += 1
+                if service.price != Decimal(row["price"] or 0):
+                    self.report.issues["service_price_differs_kept_current"] += 1
             self.services[row["id"]] = service
             self.services_by_name.setdefault(row["name"].strip().lower(), service)
-        self.report.counts["services"] = len(self.services)
 
     def _patients(self):
         self.patients = {}
+        by_created, by_phone = self._known_patients() if self.merge else ({}, {})
         for row in self.data["users"]:
             if row["role"] != "patient" or row["id"] == self.data["clinic"]["admin_id"]:
                 continue
             phone = normalize_phone(row["phone_number"])
             if not phone:
                 self.report.issues["patient_phone_invalid"] += 1
+            if self.merge:
+                found = by_created.get(row["created_at"])
+                if found is None and phone:
+                    candidate = by_phone.get(phone)
+                    if candidate is not None and _name_key(candidate.full_name) == _name_key(row["full_name"]):
+                        found = candidate
+                    elif candidate is not None:
+                        # A shared phone (family) is not proof of the same person.
+                        self.report.issues["patient_phone_shared_different_name_added"] += 1
+                if found is not None:
+                    self.patients[row["id"]] = found
+                    self.report.counts["patients_already_there"] += 1
+                    continue
             patient = Patient.objects.create(
                 clinic=self.clinic,
                 full_name=row["full_name"],
@@ -442,7 +505,7 @@ class Importer:
             self._keep_created_at(Patient, patient, row["created_at"])
             self.patients[row["id"]] = patient
             self._audit(patient)
-        self.report.counts["patients"] = len(self.patients)
+            self.report.counts["patients"] += 1
 
     def _doctor(self, v1_id, kind: str) -> Membership:
         doctor = self.doctors.get(v1_id)
@@ -458,6 +521,13 @@ class Importer:
     def _procedures(self):
         source_cost = source_paid = Decimal(0)
         cost = paid = Decimal(0)
+        known = {}
+        earlier_paid: Counter = Counter()
+        later_paid: Counter = Counter()
+        if self.merge:
+            known = {(p.patient_id, p.created_at): p for p in Procedure.objects.filter(clinic=self.clinic)}
+            for payment in Payment.objects.filter(clinic=self.clinic, notes=PAYMENT_NOTE):
+                earlier_paid[(payment.patient_id, payment.paid_at)] += payment.amount
         for row in self.data["treatments"]:
             source_cost += row["total_treatment_cost"]
             source_paid += row["total_paid"]
@@ -479,6 +549,17 @@ class Importer:
             doctor = self._doctor(row["doctor_id"], "treatment")
             performed_at = self._local(row["start_date"])
             completed = row["status"] == "completed"
+            present = known.get((patient.pk, row["created_at"]))
+            if present is not None:
+                self.report.counts["procedures_already_there"] += 1
+                # Money rows are never edited: a changed price is reported, not rewritten.
+                if present.unit_price != Decimal(row["total_treatment_cost"]):
+                    self.report.issues["procedure_price_changed_in_v1_kept"] += 1
+                if (present.status == Procedure.Status.COMPLETED) != completed:
+                    self.report.issues["procedure_status_changed_in_v1_kept"] += 1
+                cost += present.unit_price
+                later_paid[(patient.pk, performed_at)] += row["total_paid"]
+                continue
             procedure = Procedure.objects.create(
                 clinic=self.clinic,
                 patient=patient,
@@ -512,6 +593,24 @@ class Importer:
                 self._audit(payment)
                 self.report.counts["payments"] += 1
                 paid += payment.amount
+        # A treatment paid further in v1 since the last import gets the difference as a new payment.
+        for (patient_id, paid_at), v1_total in later_paid.items():
+            difference = v1_total - earlier_paid[(patient_id, paid_at)]
+            if difference < 0:
+                self.report.issues["payment_lower_in_v1_kept"] += 1
+            elif difference > 0:
+                payment = Payment.objects.create(
+                    clinic=self.clinic,
+                    patient_id=patient_id,
+                    amount=difference,
+                    method=Payment.Method.CASH,
+                    paid_at=paid_at,
+                    received_by=self.owner,
+                    notes=PAYMENT_NOTE,
+                )
+                self._audit(payment)
+                self.report.counts["payments_added_to_old_treatments"] += 1
+                paid += difference
         self.report.totals = {
             "v1_cost": source_cost,
             "v1_paid": source_paid,
@@ -523,12 +622,23 @@ class Importer:
 
     def _appointments(self):
         now = timezone.now()
+        known = (
+            {(a.patient_id, a.created_at): a for a in Appointment.objects.filter(clinic=self.clinic)}
+            if self.merge
+            else {}
+        )
         for row in self.data["appointments"]:
             patient = self.patients.get(row["patient_id"])
             if patient is None:
                 self.report.issues["appointment_without_patient_skipped"] += 1
                 continue
             start = self._local(row["date"], row["time"])
+            present = known.get((patient.pk, row["created_at"]))
+            if present is not None:
+                self.report.counts["appointments_already_there"] += 1
+                if present.start_at != start:
+                    self.report.issues["appointment_moved_in_v1_kept"] += 1
+                continue
             end = start + APPOINTMENT_LENGTH
             if end <= now or row["status"] == "completed":
                 status = Appointment.Status.COMPLETED
@@ -559,10 +669,18 @@ class Importer:
         items = {}
         for row in self.data["medicines"]:
             items.setdefault(row["recipe_id"], []).append(row)
+        known = (
+            {(p.patient_id, p.created_at) for p in Prescription.objects.filter(clinic=self.clinic)}
+            if self.merge
+            else set()
+        )
         for row in self.data["recipes"]:
             patient = self.patients.get(row["patient_id"])
             if patient is None:
                 self.report.issues["prescription_without_patient_skipped"] += 1
+                continue
+            if (patient.pk, row["created_at"]) in known:
+                self.report.counts["prescriptions_already_there"] += 1
                 continue
             prescription = Prescription.objects.create(
                 clinic=self.clinic,
@@ -590,7 +708,19 @@ class Importer:
 
     # -- helpers -------------------------------------------------------------
 
+    def _known_patients(self) -> tuple[dict, dict]:
+        by_created, by_phone = {}, {}
+        for patient in Patient.objects.filter(clinic=self.clinic).order_by("created_at"):
+            by_created[patient.created_at] = patient
+            if patient.phone_number:
+                by_phone.setdefault(patient.phone_number, patient)
+        return by_created, by_phone
+
     def _deleted_patient(self) -> Patient:
+        if self._placeholder_patient is None and self.merge:
+            self._placeholder_patient = Patient.objects.filter(
+                clinic=self.clinic, full_name=DELETED_PATIENT_NAME
+            ).first()
         if self._placeholder_patient is None:
             # Archived, so it stays out of every patient list and search.
             self._placeholder_patient = Patient.objects.create(
@@ -600,6 +730,8 @@ class Importer:
         return self._placeholder_patient
 
     def _deleted_service(self) -> Service:
+        if self._placeholder_service is None and self.merge:
+            self._placeholder_service = Service.objects.filter(clinic=self.clinic, name=DELETED_SERVICE_NAME).first()
         if self._placeholder_service is None:
             # Inactive, so nobody can pick it for new work.
             self._placeholder_service = Service.objects.create(
@@ -633,8 +765,11 @@ def import_clinic(
     username_prefix="",
     into=None,
     skip_prescriptions=False,
+    merge=False,
     commit=False,
 ) -> Report:
+    if merge and into is None:
+        raise V1ImportError("--merge needs --into.")
     single = _is_single_clinic(conninfo)
     if single and clinic_id is not None:
         raise V1ImportError("This source holds one clinic only; leave out --clinic.")
@@ -656,5 +791,10 @@ def import_clinic(
     finally:
         source.close()
     return Importer(
-        data, name=name, username_prefix=username_prefix, into=target, skip_prescriptions=skip_prescriptions
+        data,
+        name=name,
+        username_prefix=username_prefix,
+        into=target,
+        skip_prescriptions=skip_prescriptions,
+        merge=merge,
     ).run(commit)
