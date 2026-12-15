@@ -495,3 +495,61 @@ def test_branch_picks_one_of_several_and_unknown_branch_is_refused(v1_source, pa
 
     assert Patient.objects.filter(clinic=first).exists()
     assert not Patient.objects.filter(clinic=second).exists()
+
+
+# -- merging one v2 branch into another (history archive into the live branch) --
+
+
+def _second_org():
+    from apps.tenancy.models import Clinic
+
+    owner = User.objects.create_user(username="live_owner", password="x", full_name="Live Owner")
+    org = Organization.objects.create(name="Live")
+    org.owners.add(owner)
+    return org, Clinic.objects.create(organization=org, name="Live")
+
+
+def _from_branch(source_clinic, org, *extra) -> str:
+    out = StringIO()
+    call_command("import_v1", "--from-branch", str(source_clinic.pk), "--into", str(org.pk), *extra, stdout=out)
+    return out.getvalue()
+
+
+def _totals(clinic):
+    from django.db.models import Sum
+
+    return (
+        Patient.objects.filter(clinic=clinic).count(),
+        Procedure.objects.filter(clinic=clinic).count(),
+        Appointment.objects.filter(clinic=clinic).count(),
+        Procedure.objects.filter(clinic=clinic).aggregate(t=Sum("unit_price"))["t"],
+        Payment.objects.filter(clinic=clinic).aggregate(t=Sum("amount"))["t"],
+    )
+
+
+def test_branch_merge_copies_history_with_the_same_money_and_is_repeatable(archive_source, panel_org):
+    _archive(archive_source, panel_org, "--commit")
+    source = panel_org.clinics.get()
+    live, live_clinic = _second_org()
+
+    dry = _from_branch(source, live)
+    assert "Dry run" in dry
+    assert not Patient.objects.filter(clinic=live_clinic).exists()
+
+    _from_branch(source, live, "--commit")
+    assert _totals(live_clinic) == _totals(source)
+
+    again = _from_branch(source, live, "--commit")
+    assert _totals(live_clinic) == _totals(source)
+    assert "patients_already_there" in again
+
+
+def test_branch_merge_refuses_the_same_branch_and_unknown_ids(archive_source, panel_org):
+    _archive(archive_source, panel_org, "--commit")
+    source = panel_org.clinics.get()
+    with pytest.raises(CommandError):
+        _from_branch(source, panel_org)
+    with pytest.raises(CommandError):
+        call_command("import_v1", "--from-branch", "nope", "--into", str(panel_org.pk), stdout=StringIO())
+    with pytest.raises(CommandError):
+        call_command("import_v1", stdout=StringIO())
