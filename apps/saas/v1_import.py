@@ -91,6 +91,11 @@ def _name_key(value: str | None) -> str:
     return " ".join((value or "").lower().split())
 
 
+def _take(candidates: list | None, item) -> None:
+    if candidates and item in candidates:
+        candidates.remove(item)
+
+
 def _tooth(value) -> int | None:
     return value if value in FDI_TEETH else None
 
@@ -528,10 +533,16 @@ class Importer:
         source_cost = source_paid = Decimal(0)
         cost = paid = Decimal(0)
         known = {}
+        by_content: dict[tuple, list[Procedure]] = {}
         earlier_paid: Counter = Counter()
         later_paid: Counter = Counter()
         if self.merge:
-            known = {(p.patient_id, p.created_at): p for p in Procedure.objects.filter(clinic=self.clinic)}
+            existing = list(Procedure.objects.filter(clinic=self.clinic))
+            known = {(p.patient_id, p.created_at): p for p in existing}
+            # A second v1 database of the same clinic holds the same treatments under other timestamps.
+            for procedure in existing:
+                if procedure.voided_at is None:
+                    by_content.setdefault(self._content_key(procedure), []).append(procedure)
             for payment in Payment.objects.filter(clinic=self.clinic, notes=PAYMENT_NOTE):
                 earlier_paid[(payment.patient_id, payment.paid_at)] += payment.amount
         for row in self.data["treatments"]:
@@ -556,6 +567,15 @@ class Importer:
             performed_at = self._local(row["start_date"])
             completed = row["status"] == "completed"
             present = known.get((patient.pk, row["created_at"]))
+            if present is not None:
+                _take(by_content.get(self._content_key(present)), present)
+            elif self.merge:
+                candidates = by_content.get(
+                    (patient.pk, performed_at.date(), service.pk, Decimal(row["total_treatment_cost"]))
+                )
+                if candidates:
+                    present = candidates.pop(0)
+                    self.report.counts["procedures_matched_by_content"] += 1
             if present is not None:
                 self.report.counts["procedures_already_there"] += 1
                 # Money rows are never edited: a changed price is reported, not rewritten.
@@ -628,11 +648,13 @@ class Importer:
 
     def _appointments(self):
         now = timezone.now()
-        known = (
-            {(a.patient_id, a.created_at): a for a in Appointment.objects.filter(clinic=self.clinic)}
-            if self.merge
-            else {}
-        )
+        known = {}
+        by_start: dict[tuple, list[Appointment]] = {}
+        if self.merge:
+            existing = list(Appointment.objects.filter(clinic=self.clinic))
+            known = {(a.patient_id, a.created_at): a for a in existing}
+            for appointment in existing:
+                by_start.setdefault((appointment.patient_id, appointment.start_at), []).append(appointment)
         for row in self.data["appointments"]:
             patient = self.patients.get(row["patient_id"])
             if patient is None:
@@ -640,6 +662,13 @@ class Importer:
                 continue
             start = self._local(row["date"], row["time"])
             present = known.get((patient.pk, row["created_at"]))
+            if present is not None:
+                _take(by_start.get((present.patient_id, present.start_at)), present)
+            elif self.merge:
+                candidates = by_start.get((patient.pk, start))
+                if candidates:
+                    present = candidates.pop(0)
+                    self.report.counts["appointments_matched_by_time"] += 1
             if present is not None:
                 self.report.counts["appointments_already_there"] += 1
                 if present.start_at != start:
@@ -713,6 +742,14 @@ class Importer:
             self.report.counts["prescriptions"] += 1
 
     # -- helpers -------------------------------------------------------------
+
+    def _content_key(self, procedure: Procedure) -> tuple:
+        return (
+            procedure.patient_id,
+            procedure.performed_at.astimezone(self.tz).date(),
+            procedure.service_id,
+            procedure.unit_price,
+        )
 
     def _known_patients(self) -> tuple[dict, dict]:
         by_created, by_phone = {}, {}

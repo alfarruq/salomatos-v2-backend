@@ -454,6 +454,33 @@ def test_merge_dry_run_saves_nothing_and_needs_into(v1_source, panel_org):
         call_command("import_v1", "--source", v1_source, "--clinic", "2", "--merge", stdout=StringIO())
 
 
+def test_merge_recognises_the_same_work_under_other_timestamps(v1_source, panel_org):
+    """The same clinic's older database holds the same treatments with different created_at values."""
+    _earlier_import(v1_source, panel_org)
+    shift = timedelta(days=3)
+    for model in (Patient, Procedure, Appointment):
+        for row in model.objects.all():
+            model.objects.filter(pk=row.pk).update(created_at=row.created_at - shift)
+    before = {m.__name__: m.objects.count() for m in (Patient, Procedure, Payment, Appointment)}
+
+    output = _merge(v1_source, panel_org, "--commit")
+
+    assert {m.__name__: m.objects.count() for m in (Patient, Procedure, Payment, Appointment)} == before
+    assert "procedures_matched_by_content" in output
+    assert "appointments_matched_by_time" in output
+    assert "payments_added_to_old_treatments" not in output
+
+
+def test_single_clinic_source_can_be_merged_and_repeated(archive_source, panel_org):
+    _archive(archive_source, panel_org, "--commit")
+    before = {m.__name__: m.objects.count() for m in (Patient, Procedure, Payment, Appointment)}
+
+    output = _archive(archive_source, panel_org, "--merge", "--commit")
+
+    assert {m.__name__: m.objects.count() for m in (Patient, Procedure, Payment, Appointment)} == before
+    assert "patients_already_there: 1" in output
+
+
 def test_branch_picks_one_of_several_and_unknown_branch_is_refused(v1_source, panel_org):
     from apps.tenancy.models import Clinic
 
