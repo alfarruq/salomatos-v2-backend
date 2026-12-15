@@ -10,7 +10,7 @@ Voided procedures and payments are left out. Money is rebuilt the way the
 importer wrote it: a payment belongs to the treatment of the same patient on
 the same day, so each treatment's `total_paid` is its day's payments, handed
 out in order up to its price, with any excess kept on the day's last treatment.
-Payments on a day without a treatment are counted and left out.
+Payments on a day without a treatment are passed on as payments of their own.
 """
 
 from collections import Counter
@@ -59,15 +59,15 @@ def load_branch(clinic: Clinic, placeholder_patient_name: str, placeholder_servi
         treatments.append(row)
         last_on_day[key] = row
     # A payment above the price (an overpaid treatment) stays on that treatment, so the books match.
-    left_out = 0
+    extra_payments = []
     for key, amount in paid_pool.items():
         if amount <= 0:
             continue
         if key in last_on_day:
             last_on_day[key]["total_paid"] += amount
         else:
-            left_out += 1
-    issues["payments_not_tied_to_a_treatment_left_out"] = left_out
+            # An advance or a payment on a day without work: it moves over as a payment of its own.
+            extra_payments.append({"patient_id": key[0], "paid_at": key[1], "amount": amount})
 
     appointments = []
     for appointment in Appointment.objects.filter(clinic=clinic).select_related("service"):
@@ -87,6 +87,7 @@ def load_branch(clinic: Clinic, placeholder_patient_name: str, placeholder_servi
         ],
         "treatments": treatments,
         "appointments": appointments,
+        "extra_payments": extra_payments,
         "recipes": [],
         "medicines": [],
         "gallery": 0,

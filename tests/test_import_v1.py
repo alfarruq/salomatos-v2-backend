@@ -565,3 +565,25 @@ def test_branch_merge_keeps_an_overpaid_treatment_overpaid(archive_source, panel
     _from_branch(source, live, "--commit")
 
     assert _totals(live_clinic) == _totals(source)
+
+
+def test_branch_merge_carries_a_payment_made_on_a_day_without_work(archive_source, panel_org):
+    _archive(archive_source, panel_org, "--commit")
+    source = panel_org.clinics.get()
+    existing = Payment.objects.filter(clinic=source).first()
+    Payment.objects.create(
+        clinic=source,
+        patient=existing.patient,
+        amount=Decimal("77000"),
+        method=Payment.Method.CASH,
+        paid_at=existing.paid_at - timedelta(days=5),
+        received_by=existing.received_by,
+    )
+    live, live_clinic = _second_org()
+
+    _from_branch(source, live, "--commit")
+    assert _totals(live_clinic) == _totals(source)
+
+    again = _from_branch(source, live, "--commit")
+    assert _totals(live_clinic) == _totals(source)
+    assert "payments_without_treatment_already_there: 1" in again
