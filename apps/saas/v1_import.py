@@ -639,6 +639,7 @@ class Importer:
                 self._audit(payment)
                 self.report.counts["payments_added_to_old_treatments"] += 1
                 paid += difference
+        paid += self._extra_payments()
         self.report.totals = {
             "v1_cost": source_cost,
             "v1_paid": source_paid,
@@ -647,6 +648,40 @@ class Importer:
             "v2_paid": paid,
             "v2_debt": cost - paid,
         }
+
+    def _extra_payments(self) -> Decimal:
+        """Payments a branch source holds on days without a treatment (advances)."""
+        total = Decimal(0)
+        known = (
+            {
+                (p.patient_id, p.paid_at, p.amount)
+                for p in Payment.objects.filter(clinic=self.clinic, voided_at__isnull=True)
+            }
+            if self.merge
+            else set()
+        )
+        for row in self.data.get("extra_payments", []):
+            patient = self.patients.get(row["patient_id"])
+            if patient is None:
+                self.report.issues["payment_without_patient_skipped"] += 1
+                continue
+            if (patient.pk, row["paid_at"], row["amount"]) in known:
+                self.report.counts["payments_without_treatment_already_there"] += 1
+                total += row["amount"]
+                continue
+            payment = Payment.objects.create(
+                clinic=self.clinic,
+                patient=patient,
+                amount=row["amount"],
+                method=Payment.Method.CASH,
+                paid_at=row["paid_at"],
+                received_by=self.owner,
+                notes=PAYMENT_NOTE,
+            )
+            self._audit(payment)
+            self.report.counts["payments_without_treatment"] += 1
+            total += payment.amount
+        return total
 
     def _appointments(self):
         now = timezone.now()
