@@ -559,7 +559,7 @@ def test_branch_merge_keeps_an_overpaid_treatment_overpaid(archive_source, panel
     _archive(archive_source, panel_org, "--commit")
     source = panel_org.clinics.get()
     payment = Payment.objects.get(clinic=source, patient__clinic=source, amount=Decimal("100000"))
-    Payment.objects.filter(pk=payment.pk).update(amount=payment.amount + Decimal("50000"))
+    Payment.objects.filter(pk=payment.pk).update(amount=payment.amount + Decimal("400000"))
     live, live_clinic = _second_org()
 
     _from_branch(source, live, "--commit")
