@@ -15,11 +15,16 @@ class Command(BaseCommand):
         parser.add_argument("--clinic", type=int, help="clinic_clinic.id in v1; left out for a single-clinic source")
         parser.add_argument("--into", help="Id of an organization made in the platform panel to import into")
         parser.add_argument("--skip-prescriptions", action="store_true", help="Leave v1 prescriptions out")
+        parser.add_argument(
+            "--merge",
+            action="store_true",
+            help="With --into: add only what an earlier import of the same clinic lacks; safe to repeat",
+        )
         parser.add_argument("--name", help="Name of the new organization and branch (default: the v1 name)")
         parser.add_argument("--username-prefix", default="", help="Prepended to every imported staff login")
         parser.add_argument("--commit", action="store_true", help="Write the import; without it nothing is saved")
 
-    def handle(self, *args, source, clinic, name, username_prefix, into, skip_prescriptions, commit, **options):
+    def handle(self, *args, source, clinic, name, username_prefix, into, skip_prescriptions, merge, commit, **options):
         try:
             report = import_clinic(
                 source,
@@ -28,6 +33,7 @@ class Command(BaseCommand):
                 username_prefix=username_prefix,
                 into=into,
                 skip_prescriptions=skip_prescriptions,
+                merge=merge,
                 commit=commit,
             )
         except V1ImportError as err:
