@@ -249,8 +249,10 @@ class Importer:
         into: Organization | None = None,
         skip_prescriptions: bool = False,
         merge: bool = False,
+        branch: str | None = None,
     ):
         self.data = data
+        self.branch = branch
         self.into = into
         self.merge = merge
         self.single = data.get("single_clinic", False)
@@ -282,8 +284,12 @@ class Importer:
     def _preflight(self):
         if self.into is not None:
             clinics = list(self.into.clinics.all())
-            if len(clinics) != 1:
-                raise V1ImportError("The target organization must have exactly one branch.")
+            if self.branch is not None:
+                clinics = [c for c in clinics if str(c.pk) == self.branch]
+                if not clinics:
+                    raise V1ImportError("The branch is not part of the target organization.")
+            elif len(clinics) != 1:
+                raise V1ImportError("The target organization has several branches; pass --branch.")
             if not self.into.owners.exists():
                 raise V1ImportError("The target organization has no owner.")
             # A second plain run would double every debt and payment; merge mode recognises its own rows.
@@ -341,7 +347,7 @@ class Importer:
             )
 
     def _use_existing(self):
-        self.clinic = self.into.clinics.get()
+        self.clinic = self.into.clinics.get(pk=self.branch) if self.branch else self.into.clinics.get()
         self.owner = (
             Membership.objects.filter(clinic=self.clinic, role=Membership.Role.OWNER, user__in=self.into.owners.all())
             .order_by("created_at")
@@ -803,6 +809,7 @@ def import_clinic(
     into=None,
     skip_prescriptions=False,
     merge=False,
+    branch=None,
     commit=False,
 ) -> Report:
     if merge and into is None:
@@ -834,4 +841,5 @@ def import_clinic(
         into=target,
         skip_prescriptions=skip_prescriptions,
         merge=merge,
+        branch=branch,
     ).run(commit)

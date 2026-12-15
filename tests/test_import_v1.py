@@ -479,3 +479,19 @@ def test_single_clinic_source_can_be_merged_and_repeated(archive_source, panel_o
 
     assert {m.__name__: m.objects.count() for m in (Patient, Procedure, Payment, Appointment)} == before
     assert "patients_already_there: 1" in output
+
+
+def test_branch_picks_one_of_several_and_unknown_branch_is_refused(v1_source, panel_org):
+    from apps.tenancy.models import Clinic
+
+    second = Clinic.objects.create(organization=panel_org, name="Second")
+    first = panel_org.clinics.exclude(pk=second.pk).get()
+    with pytest.raises(CommandError):
+        _merge(v1_source, panel_org)
+    with pytest.raises(CommandError):
+        _merge(v1_source, panel_org, "--branch", "00000000-0000-0000-0000-000000000000")
+
+    _merge(v1_source, panel_org, "--branch", str(first.pk), "--commit")
+
+    assert Patient.objects.filter(clinic=first).exists()
+    assert not Patient.objects.filter(clinic=second).exists()
