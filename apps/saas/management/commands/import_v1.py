@@ -1,6 +1,6 @@
 from django.core.management.base import BaseCommand, CommandError
 
-from apps.saas.v1_import import V1ImportError, import_clinic
+from apps.saas.v1_import import V1ImportError, import_branch, import_clinic
 
 
 class Command(BaseCommand):
@@ -11,7 +11,11 @@ class Command(BaseCommand):
     )
 
     def add_arguments(self, parser):
-        parser.add_argument("--source", required=True, help='libpq string, e.g. "dbname=salomatos_v1"')
+        parser.add_argument("--source", help='libpq string, e.g. "dbname=salomatos_v1"')
+        parser.add_argument(
+            "--from-branch",
+            help="Instead of --source: id of a branch here to merge into --into (same clinic, earlier data)",
+        )
         parser.add_argument("--clinic", type=int, help="clinic_clinic.id in v1; left out for a single-clinic source")
         parser.add_argument("--into", help="Id of an organization made in the platform panel to import into")
         parser.add_argument("--skip-prescriptions", action="store_true", help="Leave v1 prescriptions out")
@@ -26,20 +30,39 @@ class Command(BaseCommand):
         parser.add_argument("--commit", action="store_true", help="Write the import; without it nothing is saved")
 
     def handle(
-        self, *args, source, clinic, name, username_prefix, into, skip_prescriptions, merge, branch, commit, **options
+        self,
+        *args,
+        source,
+        from_branch,
+        clinic,
+        name,
+        username_prefix,
+        into,
+        skip_prescriptions,
+        merge,
+        branch,
+        commit,
+        **options,
     ):
+        if bool(source) == bool(from_branch):
+            raise CommandError("Pass exactly one of --source and --from-branch.")
         try:
-            report = import_clinic(
-                source,
-                clinic,
-                name=name,
-                username_prefix=username_prefix,
-                into=into,
-                skip_prescriptions=skip_prescriptions,
-                merge=merge,
-                branch=branch,
-                commit=commit,
-            )
+            if from_branch:
+                if not into:
+                    raise V1ImportError("--from-branch needs --into.")
+                report = import_branch(from_branch, into=into, branch=branch, merge=True, commit=commit)
+            else:
+                report = import_clinic(
+                    source,
+                    clinic,
+                    name=name,
+                    username_prefix=username_prefix,
+                    into=into,
+                    skip_prescriptions=skip_prescriptions,
+                    merge=merge,
+                    branch=branch,
+                    commit=commit,
+                )
         except V1ImportError as err:
             raise CommandError(str(err)) from err
 

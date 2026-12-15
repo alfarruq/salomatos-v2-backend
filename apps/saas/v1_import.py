@@ -337,6 +337,8 @@ class Importer:
         else:
             self._prescriptions()
         self.report.issues["gallery_files_not_imported"] = self.data["gallery"]
+        for key, value in self.data.get("extra_issues", {}).items():
+            self.report.issues[key] += value
         if self.single:
             self.report.issues["admin_rows_mapped_to_owner"] = sum(
                 1 for u in self.data["users"] if u["role"] in ("superadmin", "admin")
@@ -842,4 +844,25 @@ def import_clinic(
         skip_prescriptions=skip_prescriptions,
         merge=merge,
         branch=branch,
+    ).run(commit)
+
+
+def import_branch(source_branch: str, *, into: str, branch: str | None = None, merge=True, commit=False) -> Report:
+    """Merge one branch of another v2 organization (same clinic, earlier period) into `into`."""
+    from apps.saas.branch_source import load_branch
+
+    try:
+        source = Clinic.objects.filter(pk=source_branch).first()
+        target = Organization.objects.filter(pk=into).first()
+    except DjangoValidationError:
+        source = target = None
+    if source is None:
+        raise V1ImportError("Source branch not found.")
+    if target is None:
+        raise V1ImportError("Target organization not found.")
+    if source.organization_id == target.pk and (branch is None or str(source.pk) == branch):
+        raise V1ImportError("The source branch is the target branch.")
+    data = load_branch(source, DELETED_PATIENT_NAME, DELETED_SERVICE_NAME)
+    return Importer(
+        data, name=None, username_prefix="", into=target, skip_prescriptions=True, merge=merge, branch=branch
     ).run(commit)
