@@ -553,3 +553,15 @@ def test_branch_merge_refuses_the_same_branch_and_unknown_ids(archive_source, pa
         call_command("import_v1", "--from-branch", "nope", "--into", str(panel_org.pk), stdout=StringIO())
     with pytest.raises(CommandError):
         call_command("import_v1", stdout=StringIO())
+
+
+def test_branch_merge_keeps_an_overpaid_treatment_overpaid(archive_source, panel_org):
+    _archive(archive_source, panel_org, "--commit")
+    source = panel_org.clinics.get()
+    payment = Payment.objects.get(clinic=source, patient__clinic=source, amount=Decimal("100000"))
+    Payment.objects.filter(pk=payment.pk).update(amount=payment.amount + Decimal("400000"))
+    live, live_clinic = _second_org()
+
+    _from_branch(source, live, "--commit")
+
+    assert _totals(live_clinic) == _totals(source)

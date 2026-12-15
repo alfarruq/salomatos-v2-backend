@@ -9,7 +9,8 @@ Everything is read through the ORM and nothing in the source is changed.
 Voided procedures and payments are left out. Money is rebuilt the way the
 importer wrote it: a payment belongs to the treatment of the same patient on
 the same day, so each treatment's `total_paid` is its day's payments, handed
-out in order up to its price. Payments that fit no treatment are counted.
+out in order up to its price, with any excess kept on the day's last treatment.
+Payments on a day without a treatment are counted and left out.
 """
 
 from collections import Counter
@@ -47,14 +48,26 @@ def load_branch(clinic: Clinic, placeholder_patient_name: str, placeholder_servi
         paid_pool[(payment.patient_id, payment.paid_at)] += payment.amount
 
     treatments = []
+    last_on_day: dict[tuple, dict] = {}
     for procedure in Procedure.objects.filter(clinic=clinic, voided_at__isnull=True).order_by(
         "performed_at", "created_at"
     ):
         key = (procedure.patient_id, procedure.performed_at)
         share = min(paid_pool[key], procedure.unit_price)
         paid_pool[key] -= share
-        treatments.append(_treatment_row(procedure, share, placeholder_patients, placeholder_services))
-    issues["payments_not_tied_to_a_treatment_left_out"] = sum(1 for amount in paid_pool.values() if amount > 0)
+        row = _treatment_row(procedure, share, placeholder_patients, placeholder_services)
+        treatments.append(row)
+        last_on_day[key] = row
+    # A payment above the price (an overpaid treatment) stays on that treatment, so the books match.
+    left_out = 0
+    for key, amount in paid_pool.items():
+        if amount <= 0:
+            continue
+        if key in last_on_day:
+            last_on_day[key]["total_paid"] += amount
+        else:
+            left_out += 1
+    issues["payments_not_tied_to_a_treatment_left_out"] = left_out
 
     appointments = []
     for appointment in Appointment.objects.filter(clinic=clinic).select_related("service"):
