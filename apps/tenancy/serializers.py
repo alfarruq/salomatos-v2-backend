@@ -31,8 +31,6 @@ class ClinicSerializer(serializers.ModelSerializer):
             "timezone",
             "working_hours",
             "is_active",
-            "doctors_see_money",
-            "admins_see_money",
         ]
         read_only_fields = ["id", "is_active"]
 
@@ -124,8 +122,6 @@ class StaffSerializer(serializers.ModelSerializer):
             "specialty",
             "specialty_name",
             "specialty_is_dental",
-            "can_see_money",
-            "debts_only",
             "experience_years",
             "biography",
             "compensation",

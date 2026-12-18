@@ -3,7 +3,6 @@ from rest_framework import serializers
 from apps.catalog.models import Service, ServiceCategory
 from apps.tenancy.fields import ClinicRelatedField
 from apps.tenancy.models import Specialty
-from apps.tenancy.money import HidesMoneyMixin
 
 
 class ServiceCategorySerializer(serializers.ModelSerializer):
@@ -12,8 +11,7 @@ class ServiceCategorySerializer(serializers.ModelSerializer):
         fields = ["id", "name"]
 
 
-class ServiceSerializer(HidesMoneyMixin, serializers.ModelSerializer):
-    money_fields = ("price",)
+class ServiceSerializer(serializers.ModelSerializer):
     category = ClinicRelatedField(queryset=ServiceCategory.objects.all(), required=False, allow_null=True)
     specialty = ClinicRelatedField(queryset=Specialty.objects.all(), required=False, allow_null=True)
 
