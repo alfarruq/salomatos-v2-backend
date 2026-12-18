@@ -152,3 +152,17 @@ def test_owner_can_do_everything_the_others_can(world):
     client = world.client(world.owner, clinic=world.branch_a)
     assert new_patient(client, primary_doctor=str(world.doctor_a.pk)).status_code == 201
     assert client.post(f"{PATIENTS}{world.patient_a.pk}/archive/").status_code == 200
+
+
+# --- Money -------------------------------------------------------------------------
+
+
+def test_admin_and_doctor_share_prices_debts_and_payments_but_not_the_owners_sections(world):
+    from apps.tenancy.permissions import ROLE_PERMISSIONS
+
+    shared = {"money:view", "payment:view", "payment:manage", "patient:debt", "finance:view"}
+    owner_only = {"report:view", "expense:view", "payroll:view", "service:manage", "staff:manage"}
+    for role in (Membership.Role.ADMIN, Membership.Role.DOCTOR):
+        granted = ROLE_PERMISSIONS[role]
+        assert shared <= granted
+        assert not owner_only & granted
