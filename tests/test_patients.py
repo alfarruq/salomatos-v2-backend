@@ -28,18 +28,21 @@ def test_patients_cannot_be_deleted(world):
     world.patient_a.refresh_from_db()
 
 
-def test_archive_hides_from_list_and_restore_brings_back(world):
+def test_archive_hides_from_staff_and_restore_is_the_owners(world):
     client = world.client(world.admin_a)
     assert client.post(f"/api/v1/patients/{world.patient_a.pk}/archive/").status_code == 200
     assert str(world.patient_a.pk) not in ids(client.get("/api/v1/patients/"))
-    assert str(world.patient_a.pk) in ids(client.get("/api/v1/patients/?archived=true"))
-    client.post(f"/api/v1/patients/{world.patient_a.pk}/restore/")
+    # Staff have no way back to an archived patient, not even by id.
+    assert client.get(f"/api/v1/patients/{world.patient_a.pk}/").status_code == 404
+    assert client.post(f"/api/v1/patients/{world.patient_a.pk}/restore/").status_code == 404
+    owner = world.client(world.owner, clinic=world.branch_a)
+    assert owner.post(f"/api/v1/archive/patients/{world.patient_a.pk}/restore/").status_code == 204
     assert str(world.patient_a.pk) in ids(client.get("/api/v1/patients/"))
 
 
-def test_doctor_cannot_archive(world):
+def test_doctor_can_archive_their_own_patient(world):
     client = world.client(world.doctor_a)
-    assert client.post(f"/api/v1/patients/{world.patient_a.pk}/archive/").status_code == 403
+    assert client.post(f"/api/v1/patients/{world.patient_a.pk}/archive/").status_code == 200
 
 
 def test_medical_history_roundtrip(world):

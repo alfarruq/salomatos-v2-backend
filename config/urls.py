@@ -5,6 +5,7 @@ from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView
 from rest_framework.routers import DefaultRouter
 
 from apps.accounts import views as accounts
+from apps.archive.views import ArchivedPatientViewSet, ArchivedProcedureViewSet
 from apps.audit.views import AuditLogViewSet
 from apps.billing.views import PatientBalanceViewSet, PaymentViewSet
 from apps.bot.views import MyBotAccessViewSet
@@ -48,6 +49,8 @@ router.register("balances", PatientBalanceViewSet, basename="balance")
 router.register("expenses", ExpenseViewSet, basename="expense")
 router.register("recurring-expenses", RecurringExpenseViewSet, basename="recurring-expense")
 router.register("compensations", CompensationViewSet, basename="compensation")
+router.register("archive/patients", ArchivedPatientViewSet, basename="archived-patient")
+router.register("archive/procedures", ArchivedProcedureViewSet, basename="archived-procedure")
 router.register("audit-logs", AuditLogViewSet, basename="audit-log")
 router.register("voice", VoiceViewSet, basename="voice")
 

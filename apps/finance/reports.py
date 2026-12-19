@@ -70,13 +70,16 @@ def window(period: DateRange, zone):
 def _income_totals(clinic_ids, period: DateRange, zone, *, include_payroll: bool) -> dict:
     start, end = window(period, zone)
     billed = (
-        Procedure.objects.filter(clinic_id__in=clinic_ids, voided_at__isnull=True, performed_at__gte=start)
+        Procedure.objects.live()
+        .filter(clinic_id__in=clinic_ids, performed_at__gte=start)
         .filter(performed_at__lt=end)
         .aggregate(s=Sum(PROCEDURE_TOTAL))["s"]
     )
-    collected = Payment.objects.filter(
-        clinic_id__in=clinic_ids, voided_at__isnull=True, paid_at__gte=start, paid_at__lt=end
-    ).aggregate(s=Sum("amount"))["s"]
+    collected = (
+        Payment.objects.live()
+        .filter(clinic_id__in=clinic_ids, paid_at__gte=start, paid_at__lt=end)
+        .aggregate(s=Sum("amount"))["s"]
+    )
     expenses = expense_totals(
         visible_expenses(clinic_ids, include_payroll=include_payroll).filter(spent_on__range=(period.start, period.end))
     )["total"]
@@ -91,10 +94,10 @@ def _income_totals(clinic_ids, period: DateRange, zone, *, include_payroll: bool
 
 def finance_overview(clinic_ids, period: DateRange, zone, *, include_payroll: bool) -> dict:
     start, end = window(period, zone)
-    procedures = Procedure.objects.filter(
-        clinic_id__in=clinic_ids, voided_at__isnull=True, performed_at__gte=start, performed_at__lt=end
+    procedures = Procedure.objects.live().filter(
+        clinic_id__in=clinic_ids, performed_at__gte=start, performed_at__lt=end
     )
-    payments = Payment.objects.filter(clinic_id__in=clinic_ids, voided_at__isnull=True, paid_at__gte=start)
+    payments = Payment.objects.live().filter(clinic_id__in=clinic_ids, paid_at__gte=start)
     payments = payments.filter(paid_at__lt=end)
 
     series = defaultdict(lambda: {"billed": ZERO, "collected": ZERO, "expenses": ZERO})

@@ -3,7 +3,7 @@ from decimal import Decimal
 from django.core.validators import MinValueValidator
 from django.db import models
 
-from apps.core.models import BaseModel
+from apps.core.models import BaseModel, LedgerQuerySet
 from apps.core.validators import validate_fdi_tooth
 
 SURFACES = ("M", "O", "D", "B", "L", "I")  # mesial, occlusal, distal, buccal, lingual, incisal
@@ -149,6 +149,13 @@ class Procedure(BaseModel, PricedLine):
     voided_at = models.DateTimeField(null=True, blank=True)
     voided_by = models.ForeignKey("tenancy.Membership", on_delete=models.SET_NULL, null=True, related_name="+")
     void_reason = models.CharField(max_length=255, blank=True)
+    # Deleted by staff: out of every list and total, kept for the owner to restore.
+    archived_at = models.DateTimeField(null=True, blank=True)
+    archived_by = models.ForeignKey("tenancy.Membership", on_delete=models.SET_NULL, null=True, related_name="+")
+    archive_reason = models.CharField(max_length=255, blank=True)
+    purged_at = models.DateTimeField(null=True, blank=True)
+
+    objects = LedgerQuerySet.as_manager()
 
     class Meta(BaseModel.Meta):
         ordering = ["-performed_at"]

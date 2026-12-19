@@ -30,9 +30,7 @@ def _appointments(clinic_ids, start, end, doctor=None):
 
 def _procedures(clinic_ids, start, end, doctor=None):
     return _mine(
-        Procedure.objects.filter(
-            clinic_id__in=clinic_ids, voided_at__isnull=True, performed_at__gte=start, performed_at__lt=end
-        ),
+        Procedure.objects.live().filter(clinic_id__in=clinic_ids, performed_at__gte=start, performed_at__lt=end),
         doctor,
     )
 

@@ -61,17 +61,19 @@ def test_doctor_cannot_register_or_move_a_patient_to_a_colleague(world):
     assert world.patient_a.primary_doctor == world.doctor_a
 
 
-def test_doctor_edits_but_never_deletes_their_patient(world):
+def test_doctor_edits_and_archives_but_never_deletes_their_patient(world):
     doctor = world.client(world.doctor_a)
     url = f"{PATIENTS}{world.patient_a.pk}/"
     # The edit form sends the unchanged doctor back; that is not a move.
     response = doctor.patch(url, {"address": "Chilonzor", "primary_doctor": str(world.doctor_a.pk)}, format="json")
     assert response.status_code == 200, response.json()
 
-    # Patients are never deleted, by anyone; there is no DELETE route at all.
+    # Patients are never deleted, by anyone; "delete" is the archive action and there is no DELETE route.
     assert doctor.delete(url).status_code in (403, 405)
-    assert doctor.post(f"{url}archive/").status_code == 403
-    assert Patient.objects.get(pk=world.patient_a.pk).archived_at is None
+    assert doctor.post(f"{url}archive/").status_code == 200
+    assert Patient.objects.get(pk=world.patient_a.pk).archived_at is not None
+    # A colleague's patient stays out of reach.
+    assert doctor.post(f"{PATIENTS}{world.patient_a2.pk}/archive/").status_code == 404
 
 
 def test_doctor_sees_only_their_patients(world):

@@ -36,7 +36,9 @@ def blocked_patients(patients) -> list:
     """Ids of patients that cannot move: money left either way, or work still in progress."""
     with_balance = annotate_balance(patients).exclude(debt=0).values_list("pk", flat=True)
     in_progress = patients.filter(
-        procedures__status=Procedure.Status.IN_PROGRESS, procedures__voided_at__isnull=True
+        procedures__status=Procedure.Status.IN_PROGRESS,
+        procedures__voided_at__isnull=True,
+        procedures__archived_at__isnull=True,
     ).values_list("pk", flat=True)
     return sorted({*with_balance, *in_progress}, key=str)
 

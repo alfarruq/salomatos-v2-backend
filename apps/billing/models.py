@@ -3,7 +3,7 @@ from decimal import Decimal
 from django.core.validators import MinValueValidator
 from django.db import models
 
-from apps.core.models import BaseModel
+from apps.core.models import BaseModel, LedgerQuerySet
 
 
 class Payment(BaseModel):
@@ -28,6 +28,12 @@ class Payment(BaseModel):
     voided_at = models.DateTimeField(null=True, blank=True)
     voided_by = models.ForeignKey("tenancy.Membership", on_delete=models.SET_NULL, null=True, related_name="+")
     void_reason = models.CharField(max_length=255, blank=True)
+    # Set when the payment was taken together with a procedure, so archiving that
+    # procedure takes its money with it. Later payments are not tied to one line.
+    procedure = models.ForeignKey("dental.Procedure", on_delete=models.PROTECT, null=True, blank=True, related_name="+")
+    archived_at = models.DateTimeField(null=True, blank=True)
+
+    objects = LedgerQuerySet.as_manager()
 
     class Meta(BaseModel.Meta):
         ordering = ["-paid_at"]

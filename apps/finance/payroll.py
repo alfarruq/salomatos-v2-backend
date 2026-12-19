@@ -86,7 +86,8 @@ def compute(clinic: Clinic, month: date, *, doctor: Membership | None = None) ->
 
     history: dict = defaultdict(_History)
     procedures = (
-        Procedure.objects.filter(clinic=clinic, voided_at__isnull=True, performed_at__lt=until)
+        Procedure.objects.live()
+        .filter(clinic=clinic, performed_at__lt=until)
         .annotate(line_total=PROCEDURE_TOTAL)
         .values_list("doctor_id", "performed_at", "line_total")
     )

@@ -9,12 +9,15 @@ from rest_framework.decorators import action
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
 
+from apps.archive.serializers import ArchiveSerializer
+from apps.archive.services import archive_procedure
 from apps.audit.models import AuditLog
 from apps.audit.services import record
 from apps.billing.balance import annotate_patient_debt
 from apps.billing.models import Payment
 from apps.core.pagination import DefaultPagination
 from apps.dental.models import PlanItem, Procedure, ToothEvent, ToothRecord, TreatmentPlan
+from apps.dental.plans import close_plan_item
 from apps.dental.serializers import (
     ProcedureSerializer,
     ProcedureUpdateSerializer,
@@ -248,13 +251,15 @@ class ProcedureViewSet(
         "partial_update": "procedure:manage",
         "complete": "procedure:manage",
         "void": "procedure:void",
+        "archive": "procedure:archive",
     }
 
     def get_serializer_class(self):
         return ProcedureUpdateSerializer if self.action == "partial_update" else ProcedureSerializer
 
     def get_queryset(self):
-        queryset = super().get_queryset()
+        # A deleted line is the owner's archive's business; no endpoint here shows it.
+        queryset = super().get_queryset().filter(archived_at__isnull=True)
         if self.action in ("list", "retrieve") and self.has_perm("patient:debt"):
             queryset = annotate_patient_debt(queryset)
         return queryset
@@ -294,6 +299,7 @@ class ProcedureViewSet(
                 method=method,
                 paid_at=timezone.now(),
                 received_by=self.request.membership,
+                procedure=serializer.instance,
             )
             record(self.request, AuditLog.Action.CREATE, payment)
         if serializer.instance.status == Procedure.Status.COMPLETED:
@@ -301,16 +307,7 @@ class ProcedureViewSet(
 
     @staticmethod
     def _close_plan_item(procedure):
-        # A plan item is done only when its work is finished, not when it starts.
-        plan_item = procedure.plan_item
-        if plan_item is None:
-            return
-        plan_item.status = PlanItem.Status.DONE
-        plan_item.save(update_fields=["status", "updated_at"])
-        plan = plan_item.plan
-        if not plan.items.filter(status=PlanItem.Status.PLANNED).exists():
-            plan.status = TreatmentPlan.Status.COMPLETED
-            plan.save(update_fields=["status", "updated_at"])
+        close_plan_item(procedure)
 
     @extend_schema(request=None, responses={200: ProcedureSerializer})
     @action(detail=True, methods=["post"])
@@ -328,6 +325,18 @@ class ProcedureViewSet(
         procedure.save(update_fields=["status", "completed_at", "completed_by", "updated_at"])
         self._close_plan_item(procedure)
         record(request, AuditLog.Action.UPDATE, procedure)
+        return Response(ProcedureSerializer(procedure, context=self.get_serializer_context()).data)
+
+    @extend_schema(request=ArchiveSerializer, responses={200: ProcedureSerializer})
+    @action(detail=True, methods=["post"])
+    def archive(self, request, pk=None):
+        """The "delete" button: the line and the money taken with it leave every total, the owner can restore."""
+        procedure = self.get_object()
+        self._ensure_own(procedure)
+        params = ArchiveSerializer(data=request.data)
+        params.is_valid(raise_exception=True)
+        archive_procedure(procedure, request.membership, params.validated_data["reason"])
+        record(request, AuditLog.Action.ARCHIVE, procedure)
         return Response(ProcedureSerializer(procedure, context=self.get_serializer_context()).data)
 
     @extend_schema(request=VoidSerializer, responses={200: ProcedureSerializer})

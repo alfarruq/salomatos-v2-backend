@@ -17,3 +17,15 @@ class BaseModel(models.Model):
     class Meta:
         abstract = True
         ordering = ["-created_at"]
+
+
+class LedgerQuerySet(models.QuerySet):
+    """Rows that carry money: procedures and payments.
+
+    `live()` is the one definition of "counts": a row counts unless it was voided
+    (a mistake) or archived (deleted by staff, owner may restore). Every balance,
+    report and statistic goes through it so the two can never drift apart.
+    """
+
+    def live(self):
+        return self.filter(voided_at__isnull=True, archived_at__isnull=True)

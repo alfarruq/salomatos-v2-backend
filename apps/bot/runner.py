@@ -15,6 +15,7 @@ from telegram import InlineKeyboardButton, InlineKeyboardMarkup, ReplyKeyboardMa
 from telegram.error import TelegramError
 from telegram.ext import Application, CallbackQueryHandler, CommandHandler, ContextTypes, MessageHandler, filters
 
+from apps.archive.services import erase_expired
 from apps.bot import dialog, texts
 from apps.patients.leads import archive_stale_leads
 
@@ -26,6 +27,7 @@ EVENING = time(20, 0)
 REMINDER_EVERY = 600
 # The bot is the one long-running process on the server, so it also runs the nightly lead cleanup.
 LEAD_CLEANUP = time(3, 0)
+ARCHIVE_ERASE = time(3, 10)
 # Bot API upload limits: photos 10 MB, other files 50 MB.
 PHOTO_LIMIT = 10 * 1024 * 1024
 
@@ -151,6 +153,10 @@ async def lead_cleanup_job(context: ContextTypes.DEFAULT_TYPE) -> None:
     await _with_fresh_connection(archive_stale_leads)()
 
 
+async def archive_erase_job(context: ContextTypes.DEFAULT_TYPE) -> None:
+    await _with_fresh_connection(erase_expired)()
+
+
 def build_application(token: str) -> Application:
     application = Application.builder().token(token).build()
     # Private chats only: in a group, other members would read a patient's data.
@@ -164,6 +170,7 @@ def build_application(token: str) -> Application:
     application.job_queue.run_daily(evening_job, time=EVENING.replace(tzinfo=zone), name="owner-evening")
     application.job_queue.run_repeating(reminder_job, interval=REMINDER_EVERY, first=60, name="patient-reminders")
     application.job_queue.run_daily(lead_cleanup_job, time=LEAD_CLEANUP.replace(tzinfo=zone), name="lead-cleanup")
+    application.job_queue.run_daily(archive_erase_job, time=ARCHIVE_ERASE.replace(tzinfo=zone), name="archive-erase")
     return application
 
 
