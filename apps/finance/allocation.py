@@ -45,7 +45,8 @@ def run(clinic_ids, until: datetime) -> tuple[list[Allocation], list[Unpaid]]:
     and what is left unpaid on each procedure at that point."""
     events = defaultdict(list)
     procedures = (
-        Procedure.objects.filter(clinic_id__in=clinic_ids, voided_at__isnull=True, performed_at__lt=until)
+        Procedure.objects.live()
+        .filter(clinic_id__in=clinic_ids, performed_at__lt=until)
         .annotate(line_total=PROCEDURE_TOTAL)
         .values_list("patient_id", "performed_at", "doctor_id", "pk", "line_total")
     )
@@ -54,8 +55,10 @@ def run(clinic_ids, until: datetime) -> tuple[list[Allocation], list[Unpaid]]:
         # at the chair is for the work just done. The id breaks ties so that
         # two runs over the same rows always agree.
         events[patient_id].append((at, 0, str(procedure_id), doctor_id, procedure_id, Decimal(total).quantize(CENT)))
-    payments = Payment.objects.filter(clinic_id__in=clinic_ids, voided_at__isnull=True, paid_at__lt=until).values_list(
-        "patient_id", "paid_at", "pk", "amount"
+    payments = (
+        Payment.objects.live()
+        .filter(clinic_id__in=clinic_ids, paid_at__lt=until)
+        .values_list("patient_id", "paid_at", "pk", "amount")
     )
     for patient_id, at, payment_id, amount in payments:
         events[patient_id].append((at, 1, str(payment_id), None, None, amount))

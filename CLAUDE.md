@@ -29,6 +29,8 @@ P0 rules below are never broken, even on request: say which rule, offer a safe a
 - **Uploaded files are private.** No `media/` URL exists; files stream through
   authenticated `download` actions. Do not add a static/media route.
 - **Patients are never deleted** (archive/restore). Clinical FKs to `Patient` use `PROTECT`.
+  The owner's "erase" (and the 30-day automatic one) wipes personal data and keeps the empty row
+  (`apps/archive/services.py`); it never drops the row.
 - **Audit**: reads and writes of PHI go to `audit.AuditLog` (ids only, append-only).
 - **No `AllowAny`** except login and token refresh. A new public endpoint = stop and ask.
 - No secrets in the repo; settings come from env (`.env.example`). `DEBUG` defaults to off.
@@ -47,9 +49,12 @@ apps/clinical    Prescription, PrescriptionItem, PDF
 apps/imaging     Attachment (X-ray, photo) with private download
 apps/dental      ToothRecord + ToothEvent (chart, FDI), TreatmentPlan + PlanItem, Procedure
 apps/billing     Payment (manual entry: cash/card/transfer), patient balance and debtors
+apps/archive     Staff "delete" = archive; owner's archive: restore, erase personal data, 30-day auto erase
 apps/finance     Expense, RecurringExpense, Compensation (doctor pay terms), payroll, finance and statistics reports
 ```
 
+- **Archived money does not count.** Every total goes through `Procedure.objects.live()` / `Payment.objects.live()`
+  (not voided, not archived). Never write `voided_at__isnull=True` on those two models by hand.
 - **Money is append-only.** Procedures, payments and expenses are never edited or deleted;
   a mistake is voided with a reason (`void` action). Prices are copied onto the
   line when it is created, so price list changes never rewrite history.

@@ -441,7 +441,8 @@ class EarningsViewSet(ClinicScopedMixin, viewsets.GenericViewSet):
                 paid[line.procedure_id] += line.amount
         still_owed = {line.procedure_id for line in unpaid if line.doctor_id == me.pk}
         procedures = (
-            Procedure.objects.filter(clinic=clinic, doctor=me, voided_at__isnull=True)
+            Procedure.objects.live()
+            .filter(clinic=clinic, doctor=me)
             .filter(
                 Q(performed_at__gte=start_of(month, zone), performed_at__lt=until)
                 | Q(pk__in=still_owed, performed_at__lt=until)

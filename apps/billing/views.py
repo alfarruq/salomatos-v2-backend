@@ -50,7 +50,7 @@ class PaymentViewSet(
     }
 
     def scope_queryset(self, queryset):
-        return queryset.filter(patient_filter(self.request))
+        return queryset.filter(patient_filter(self.request), archived_at__isnull=True)
 
     def list(self, request, *args, **kwargs):
         # Without finance:view the payments journal stays closed: only one patient's payments (their card).

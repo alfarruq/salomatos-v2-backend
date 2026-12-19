@@ -44,14 +44,12 @@ def load_branch(clinic: Clinic, placeholder_patient_name: str, placeholder_servi
         users.append(_patient_row(patient))
 
     paid_pool = Counter()
-    for payment in Payment.objects.filter(clinic=clinic, voided_at__isnull=True):
+    for payment in Payment.objects.live().filter(clinic=clinic):
         paid_pool[(payment.patient_id, payment.paid_at)] += payment.amount
 
     treatments = []
     last_on_day: dict[tuple, dict] = {}
-    for procedure in Procedure.objects.filter(clinic=clinic, voided_at__isnull=True).order_by(
-        "performed_at", "created_at"
-    ):
+    for procedure in Procedure.objects.live().filter(clinic=clinic).order_by("performed_at", "created_at"):
         key = (procedure.patient_id, procedure.performed_at)
         share = min(paid_pool[key], procedure.unit_price)
         paid_pool[key] -= share

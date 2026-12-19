@@ -67,7 +67,8 @@ def patient_attachments(patient: Patient):
 
 def patient_procedures(patient: Patient):
     return (
-        Procedure.objects.filter(patient=patient, voided_at__isnull=True)
+        Procedure.objects.live()
+        .filter(patient=patient)
         .select_related("service", "doctor__user")
         .order_by("-performed_at")[:20]
     )
@@ -107,9 +108,9 @@ def doctor_day(doctor: Membership, day: date | None = None) -> DoctorDay:
         new_patients=Patient.objects.filter(
             primary_doctor=doctor, registered_at__gte=start, registered_at__lt=end
         ).count(),
-        procedures=Procedure.objects.filter(
-            doctor=doctor, voided_at__isnull=True, performed_at__gte=start, performed_at__lt=end
-        ).count(),
+        procedures=Procedure.objects.live()
+        .filter(doctor=doctor, performed_at__gte=start, performed_at__lt=end)
+        .count(),
         waiting=list(appointments.filter(status__in=WAITING).select_related("patient", "service").order_by("start_at")),
         appointments=appointments.exclude(status=Status.CANCELLED).count(),
     )
@@ -139,17 +140,21 @@ def owned_clinics(user):
 
 def branch_day(clinic: Clinic, day: date) -> BranchDay:
     start, end = _day_window(clinic, day)
-    procedures = Procedure.objects.filter(
-        clinic=clinic, voided_at__isnull=True, performed_at__gte=start, performed_at__lt=end
-    ).aggregate(count=Count("id"), total=Sum(PROCEDURE_TOTAL))
+    procedures = (
+        Procedure.objects.live()
+        .filter(clinic=clinic, performed_at__gte=start, performed_at__lt=end)
+        .aggregate(count=Count("id"), total=Sum(PROCEDURE_TOTAL))
+    )
     appointments = Appointment.objects.filter(clinic=clinic, start_at__gte=start, start_at__lt=end).aggregate(
         total=Count("id", filter=~Q(status=Status.CANCELLED)),
         completed=Count("id", filter=Q(status=Status.COMPLETED)),
         waiting=Count("id", filter=Q(status__in=WAITING)),
     )
-    collected = Payment.objects.filter(
-        clinic=clinic, voided_at__isnull=True, paid_at__gte=start, paid_at__lt=end
-    ).aggregate(s=Sum("amount"))["s"]
+    collected = (
+        Payment.objects.live()
+        .filter(clinic=clinic, paid_at__gte=start, paid_at__lt=end)
+        .aggregate(s=Sum("amount"))["s"]
+    )
     # Overpayments are credit, not negative debt, so only what is owed counts.
     debt = annotate_balance(Patient.objects.filter(clinic=clinic)).filter(debt__gt=0).aggregate(s=Sum("debt"))["s"]
     return BranchDay(

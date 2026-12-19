@@ -30,9 +30,13 @@ def annotate_patient_debt(procedures):
     balance is the figure the desk calls about.
     """
     charged = _sum_subquery(
-        Procedure.objects.filter(patient=OuterRef("patient"), voided_at__isnull=True), PROCEDURE_TOTAL
+        Procedure.objects.live().filter(patient=OuterRef("patient")),
+        PROCEDURE_TOTAL,
     )
-    paid = _sum_subquery(Payment.objects.filter(patient=OuterRef("patient"), voided_at__isnull=True), F("amount"))
+    paid = _sum_subquery(
+        Payment.objects.live().filter(patient=OuterRef("patient")),
+        F("amount"),
+    )
     return procedures.annotate(_charged=charged, _paid=paid).annotate(
         patient_debt=ExpressionWrapper(F("_charged") - F("_paid"), output_field=MONEY)
     )
@@ -40,8 +44,14 @@ def annotate_patient_debt(procedures):
 
 def annotate_balance(patients):
     """Adds `charged`, `paid` and `debt` (charged - paid) to a Patient queryset."""
-    charged = _sum_subquery(Procedure.objects.filter(patient=OuterRef("pk"), voided_at__isnull=True), PROCEDURE_TOTAL)
-    paid = _sum_subquery(Payment.objects.filter(patient=OuterRef("pk"), voided_at__isnull=True), F("amount"))
+    charged = _sum_subquery(
+        Procedure.objects.live().filter(patient=OuterRef("pk")),
+        PROCEDURE_TOTAL,
+    )
+    paid = _sum_subquery(
+        Payment.objects.live().filter(patient=OuterRef("pk")),
+        F("amount"),
+    )
     return patients.annotate(charged=charged, paid=paid).annotate(
         debt=ExpressionWrapper(F("charged") - F("paid"), output_field=MONEY)
     )

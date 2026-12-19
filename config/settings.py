@@ -59,6 +59,7 @@ INSTALLED_APPS = [
     "apps.bot",
     "apps.voice",
     "apps.saas",
+    "apps.archive",
 ]
 
 MIDDLEWARE = [

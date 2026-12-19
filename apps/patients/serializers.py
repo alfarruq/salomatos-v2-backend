@@ -52,7 +52,6 @@ class PatientSearchSerializer(serializers.Serializer):
     """Search text travels in the body so that names never reach access logs."""
 
     query = serializers.CharField(min_length=2, max_length=100)
-    include_archived = serializers.BooleanField(default=False)
     # The booking dialog looks for leads too, so a returning caller is not entered twice.
     include_leads = serializers.BooleanField(default=False)
     # The "new patient" dialog offers only leads, so a booked person is registered, not entered twice.

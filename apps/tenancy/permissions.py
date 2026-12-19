@@ -16,6 +16,9 @@ _DOCTOR = {
     "staff:view",
     "patient:view",
     "patient:manage",
+    # "Delete" moves to the owner's archive; a doctor reaches only the patients and lines they can see.
+    "patient:archive",
+    "procedure:archive",
     "appointment:view",
     "appointment:manage",
     "service:view",
@@ -53,7 +56,6 @@ _DOCTOR = {
 # profile, reports, expenses and pay are the owner's ("Boshqaruv"), and so are statistics.
 _ADMIN = (_DOCTOR - {"statistics:view", "payroll:view_own"}) | {
     "patient:view_all",
-    "patient:archive",
     "appointment:view_all",
     "chair:manage",
     "procedure:void",
@@ -74,6 +76,9 @@ _OWNER = _ADMIN | {
     "statistics:view_all",
     "staff:manage_owners",
     "audit:view",
+    # The archive of deleted patients and procedures: look, restore, erase.
+    "archive:view",
+    "archive:manage",
     "payment:void",
     "expense:void",
     "payroll:view",

@@ -9,6 +9,8 @@ from rest_framework.decorators import action
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response
 
+from apps.archive.serializers import ArchiveSerializer
+from apps.archive.services import archive_patient
 from apps.audit.models import AuditLog
 from apps.audit.services import record, record_many
 from apps.billing.balance import annotate_balance
@@ -25,7 +27,6 @@ from apps.tenancy.viewsets import ClinicScopedMixin
 class PatientFilter(filters.FilterSet):
     # Only non-PHI filters live in the query string; text search is POST /search/.
     primary_doctor = filters.UUIDFilter()
-    archived = filters.BooleanFilter(field_name="archived_at", lookup_expr="isnull", exclude=True)
     lead = filters.BooleanFilter(field_name="registered_at", lookup_expr="isnull")
 
     class Meta:
@@ -54,7 +55,6 @@ class PatientViewSet(
         "partial_update": "patient:manage",
         "register": "patient:manage",
         "archive": "patient:archive",
-        "restore": "patient:archive",
         "medical_history": "patient:view",
         "update_medical_history": "patient:manage",
         "bot_access": "patient:bot_access",
@@ -105,8 +105,6 @@ class PatientViewSet(
 
     def filter_queryset(self, queryset):
         queryset = super().filter_queryset(queryset)
-        if self.action == "list" and "archived" not in self.request.query_params:
-            queryset = queryset.filter(archived_at__isnull=True)
         if self.action == "list" and "lead" not in self.request.query_params:
             # Someone who only booked a visit is not a patient yet.
             queryset = queryset.filter(registered_at__isnull=False)
@@ -128,8 +126,6 @@ class PatientViewSet(
         if len(digits) >= 3:
             matches |= Q(phone_number__icontains=digits)
         queryset = self.get_queryset().filter(matches)
-        if not params.validated_data["include_archived"]:
-            queryset = queryset.filter(archived_at__isnull=True)
         if params.validated_data["only_leads"]:
             last = Appointment.objects.filter(patient=OuterRef("pk")).order_by("-start_at").values("start_at")[:1]
             queryset = queryset.filter(registered_at__isnull=True).annotate(last_appointment_at=Subquery(last))
@@ -153,24 +149,15 @@ class PatientViewSet(
         record(request, AuditLog.Action.UPDATE, patient)
         return Response(serializer.data)
 
-    @extend_schema(request=None, responses={200: PatientSerializer})
+    @extend_schema(request=ArchiveSerializer, responses={200: PatientSerializer})
     @action(detail=True, methods=["post"])
     def archive(self, request, pk=None):
+        """The "delete" button: moves the patient, their money and future bookings to the owner's archive."""
         patient = self.get_object()
-        if patient.archived_at is None:
-            patient.archived_at = timezone.now()
-            patient.save(update_fields=["archived_at", "updated_at"])
-            record(request, AuditLog.Action.ARCHIVE, patient)
-        return Response(self.get_serializer(patient).data)
-
-    @extend_schema(request=None, responses={200: PatientSerializer})
-    @action(detail=True, methods=["post"])
-    def restore(self, request, pk=None):
-        patient = self.get_object()
-        if patient.archived_at is not None:
-            patient.archived_at = None
-            patient.save(update_fields=["archived_at", "updated_at"])
-            record(request, AuditLog.Action.RESTORE, patient)
+        params = ArchiveSerializer(data=request.data)
+        params.is_valid(raise_exception=True)
+        archive_patient(patient, request.membership, params.validated_data["reason"])
+        record(request, AuditLog.Action.ARCHIVE, patient)
         return Response(self.get_serializer(patient).data)
 
     @extend_schema(responses={200: MedicalHistorySerializer})

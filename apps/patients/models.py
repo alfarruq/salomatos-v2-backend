@@ -33,6 +33,11 @@ class Patient(BaseModel):
         related_name="primary_patients",
     )
     archived_at = models.DateTimeField(null=True, blank=True)
+    archived_by = models.ForeignKey("tenancy.Membership", on_delete=models.SET_NULL, null=True, related_name="+")
+    archive_reason = models.CharField(max_length=255, blank=True)
+    # Set when the owner erases the personal data of an archived patient; the empty shell stays
+    # because money and audit rows still point at it (patients are never deleted).
+    purged_at = models.DateTimeField(null=True, blank=True)
     # Null for a lead. Statistics count a new patient from this moment, not from the booking.
     registered_at = models.DateTimeField(null=True, blank=True, default=timezone.now)
 
