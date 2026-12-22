@@ -163,3 +163,25 @@ class Procedure(BaseModel, PricedLine):
 
     def __str__(self):
         return f"Procedure {self.pk}"
+
+
+class ProcedureEdit(BaseModel):
+    """One correction of a recorded procedure: what changed, who changed it and why.
+
+    Procedures are edited in place so that totals, debts and reports follow at once, but
+    money history must stay explainable, so every change is kept here and never rewritten.
+    """
+
+    clinic = models.ForeignKey("tenancy.Clinic", on_delete=models.PROTECT, related_name="+")
+    procedure = models.ForeignKey(Procedure, on_delete=models.PROTECT, related_name="edits")
+    edited_by = models.ForeignKey("tenancy.Membership", on_delete=models.PROTECT, related_name="+")
+    # {field: [old, new]} as strings; ids and numbers only, no free text from the patient.
+    changes = models.JSONField(default=dict)
+    # Required when the price or quantity changed.
+    reason = models.CharField(max_length=255, blank=True)
+
+    class Meta(BaseModel.Meta):
+        ordering = ["created_at"]
+
+    def __str__(self):
+        return f"ProcedureEdit {self.pk}"

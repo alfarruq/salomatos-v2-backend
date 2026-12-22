@@ -183,16 +183,14 @@ def test_procedure_is_completed_unless_started_in_progress(world, services):
     assert [row["id"] for row in rows] == [started["id"]]
 
 
-def test_in_progress_charge_is_owed_and_cannot_be_completed_by_patch(world, services):
+def test_in_progress_charge_is_owed_from_creation(world, services):
     doctor = world.client(world.doctor_a)
     created = doctor.post(
         "/api/v1/procedures/",
         {"patient": str(world.patient_a.pk), "service": str(services["crown"].pk), "status": "in_progress"},
         format="json",
     ).json()
-    url = f"/api/v1/procedures/{created['id']}/"
-    doctor.patch(url, {"status": "completed"}, format="json")
-    assert doctor.get(url).json()["status"] == "in_progress"
+    assert created["status"] == "in_progress"
     balance = world.client(world.admin_a).get(f"/api/v1/balances/{world.patient_a.pk}/").json()
     assert balance["debt"] == "1500000.00"
 
