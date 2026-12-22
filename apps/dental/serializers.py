@@ -163,6 +163,10 @@ class ProcedureSerializer(serializers.ModelSerializer):
     patient_debt = serializers.DecimalField(
         max_digits=14, decimal_places=2, read_only=True, allow_null=True, default=None
     )
+    # This line's own share of the patient's payments (oldest line first); null without
+    # `patient:debt`, for voided lines, or when the view did not compute it.
+    line_paid = serializers.SerializerMethodField()
+    line_debt = serializers.SerializerMethodField()
     # Money taken at the chair when the line is entered; it becomes a Payment, not a column.
     paid_amount = serializers.DecimalField(
         max_digits=12, decimal_places=2, min_value=Decimal("0"), required=False, write_only=True
@@ -191,6 +195,8 @@ class ProcedureSerializer(serializers.ModelSerializer):
             "unit_price",
             "total",
             "patient_debt",
+            "line_paid",
+            "line_debt",
             "paid_amount",
             "payment_method",
             "performed_at",
@@ -201,6 +207,18 @@ class ProcedureSerializer(serializers.ModelSerializer):
             "void_reason",
         ]
         read_only_fields = ["id", "clinic", "completed_at", "voided_at", "void_reason"]
+
+    def _line_paid(self, obj):
+        return self.context.get("line_paid", {}).get(obj.pk)
+
+    # Strings like the DecimalFields around them: a float would drift on the way to the browser.
+    def get_line_paid(self, obj) -> str | None:
+        paid = self._line_paid(obj)
+        return None if paid is None else f"{paid:.2f}"
+
+    def get_line_debt(self, obj) -> str | None:
+        paid = self._line_paid(obj)
+        return None if paid is None else f"{obj.total - paid:.2f}"
 
     def validate(self, attrs):
         require_tooth_for_surfaces(attrs)
