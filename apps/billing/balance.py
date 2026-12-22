@@ -55,3 +55,33 @@ def annotate_balance(patients):
     return patients.annotate(charged=charged, paid=paid).annotate(
         debt=ExpressionWrapper(F("charged") - F("paid"), output_field=MONEY)
     )
+
+
+def line_paid_map(patient_ids):
+    """Maps live procedure id -> the part of its price already covered.
+
+    Payments are not tied to lines, so a patient's total paid is applied to their live
+    lines oldest first (the same rule payroll uses). The sum over a patient's lines
+    equals `paid` in `annotate_balance`, except overpayment, which stays as credit.
+    """
+    lines = (
+        Procedure.objects.live()
+        .filter(patient_id__in=patient_ids)
+        .annotate(line_total=PROCEDURE_TOTAL)
+        .order_by("patient_id", "performed_at", "pk")
+        .values_list("patient_id", "pk", "line_total")
+    )
+    credit = dict(
+        Payment.objects.live()
+        .filter(patient_id__in=patient_ids)
+        .values("patient_id")
+        .annotate(s=Sum("amount"))
+        .values_list("patient_id", "s")
+    )
+    paid = {}
+    for patient_id, procedure_id, total in lines:
+        left = credit.get(patient_id, Decimal("0"))
+        applied = min(left, total)
+        credit[patient_id] = left - applied
+        paid[procedure_id] = applied
+    return paid

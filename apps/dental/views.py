@@ -13,7 +13,7 @@ from apps.archive.serializers import ArchiveSerializer
 from apps.archive.services import archive_procedure
 from apps.audit.models import AuditLog
 from apps.audit.services import record
-from apps.billing.balance import annotate_patient_debt
+from apps.billing.balance import annotate_patient_debt, line_paid_map
 from apps.billing.models import Payment
 from apps.core.pagination import DefaultPagination
 from apps.dental.models import PlanItem, Procedure, ToothEvent, ToothRecord, TreatmentPlan
@@ -263,6 +263,26 @@ class ProcedureViewSet(
         if self.action in ("list", "retrieve") and self.has_perm("patient:debt"):
             queryset = annotate_patient_debt(queryset)
         return queryset
+
+    def get_serializer_context(self):
+        context = super().get_serializer_context()
+        context["line_paid"] = getattr(self, "_line_paid", {})
+        return context
+
+    def _load_line_paid(self, procedures):
+        # Only the page's patients are computed, so the cost does not grow with the clinic.
+        if self.has_perm("patient:debt"):
+            self._line_paid = line_paid_map({procedure.patient_id for procedure in procedures})
+
+    def paginate_queryset(self, queryset):
+        page = super().paginate_queryset(queryset)
+        if page is not None and self.action == "list":
+            self._load_line_paid(page)
+        return page
+
+    def retrieve(self, request, *args, **kwargs):
+        self._load_line_paid([self.get_object()])
+        return super().retrieve(request, *args, **kwargs)
 
     def scope_queryset(self, queryset):
         queryset = queryset.filter(patient_filter(self.request))

@@ -79,3 +79,16 @@ def test_owner_sees_balances_per_branch_and_combined(world):
     assert [r["id"] for r in owner_b.get("/api/v1/balances/?has_debt=true").json()["results"]] == [
         str(world.patient_b.pk)
     ]
+
+
+def test_procedure_list_splits_payment_across_lines_oldest_first(world):
+    first = charge(world, world.patient_a, "100")
+    second = charge(world, world.patient_a, "200")
+    Procedure.objects.filter(pk=second.pk).update(performed_at="2026-11-02T10:00:00Z")
+    admin = world.client(world.admin_a)
+    assert pay(admin, world.patient_a, "150").status_code == 201
+    rows = {row["id"]: row for row in admin.get(f"/api/v1/procedures/?patient={world.patient_a.pk}").json()["results"]}
+    assert (rows[str(first.pk)]["line_paid"], rows[str(first.pk)]["line_debt"]) == ("100.00", "0.00")
+    assert (rows[str(second.pk)]["line_paid"], rows[str(second.pk)]["line_debt"]) == ("50.00", "150.00")
+    detail = admin.get(f"/api/v1/procedures/{second.pk}/").json()
+    assert detail["line_debt"] == "150.00"
