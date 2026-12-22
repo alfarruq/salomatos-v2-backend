@@ -6,7 +6,7 @@ from rest_framework import serializers
 
 from apps.billing.models import Payment
 from apps.catalog.models import Service
-from apps.dental.models import SURFACES, PlanItem, Procedure, ToothEvent, ToothRecord, TreatmentPlan
+from apps.dental.models import SURFACES, PlanItem, Procedure, ProcedureEdit, ToothEvent, ToothRecord, TreatmentPlan
 from apps.patients.models import Patient
 from apps.patients.serializers import doctor_field
 from apps.scheduling.models import Appointment
@@ -261,11 +261,82 @@ class ProcedureSerializer(serializers.ModelSerializer):
 
 
 class ProcedureUpdateSerializer(serializers.ModelSerializer):
-    """Only the note can change: money fields are fixed once recorded (void and re-enter instead)."""
+    """Corrects a recorded procedure. A price or quantity change needs a reason and is kept
+    in `ProcedureEdit`; payments are never touched, only the debt they are weighed against."""
+
+    service = ClinicRelatedField(queryset=Service.objects.all(), required=False)
+    doctor = doctor_field(required=False)
+    unit_price = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal("0"), required=False)
+    quantity = serializers.IntegerField(min_value=1, max_value=32767, required=False)
+    surfaces = serializers.JSONField(required=False, validators=[validate_surfaces])
+    performed_at = serializers.DateTimeField(required=False)
+    reason = serializers.CharField(min_length=3, max_length=255, required=False, write_only=True)
 
     class Meta:
         model = Procedure
-        fields = ["notes"]
+        fields = [
+            "notes",
+            "tooth",
+            "surfaces",
+            "service",
+            "doctor",
+            "unit_price",
+            "quantity",
+            "performed_at",
+            "status",
+            "reason",
+        ]
+
+    def validate(self, attrs):
+        procedure = self.instance
+        if procedure.voided_at is not None:
+            raise serializers.ValidationError("A voided procedure cannot be edited.", code="voided")
+        require_tooth_for_surfaces(attrs, procedure)
+        if "tooth" in attrs and attrs["tooth"] is None and "surfaces" not in attrs and procedure.surfaces:
+            raise serializers.ValidationError({"surfaces": "Surfaces need a tooth."}, code="invalid")
+        if procedure.plan_item_id:
+            # The agreed plan fixes what was done; a line born from it keeps its service and status.
+            if "service" in attrs and attrs["service"] != procedure.service:
+                raise serializers.ValidationError({"service": "This line comes from a treatment plan."}, code="plan")
+            if attrs.get("status") == Procedure.Status.IN_PROGRESS and procedure.status == Procedure.Status.COMPLETED:
+                raise serializers.ValidationError({"status": "This line comes from a treatment plan."}, code="plan")
+        money_changed = any(
+            field in attrs and attrs[field] != getattr(procedure, field) for field in ("unit_price", "quantity")
+        )
+        if money_changed and "reason" not in attrs:
+            raise serializers.ValidationError({"reason": "Say why the price changed."}, code="required")
+        return attrs
+
+    def update(self, instance, validated_data):
+        reason = validated_data.pop("reason", "")
+        before = {field: getattr(instance, field) for field in validated_data}
+        new_status = validated_data.get("status")
+        if new_status and new_status != instance.status:
+            request = self.context["request"]
+            if new_status == Procedure.Status.COMPLETED:
+                instance.completed_at = timezone.now()
+                instance.completed_by = request.membership
+            else:
+                instance.completed_at = None
+                instance.completed_by = None
+        instance = super().update(instance, validated_data)
+        changes = {
+            field: [
+                str(getattr(old, "pk", old)),
+                str(getattr(getattr(instance, field), "pk", getattr(instance, field))),
+            ]
+            for field, old in before.items()
+            if field != "notes" and old != getattr(instance, field)
+        }
+        if changes:
+            ProcedureEdit.objects.create(
+                clinic=instance.clinic,
+                procedure=instance,
+                edited_by=self.context["request"].membership,
+                changes=changes,
+                reason=reason,
+            )
+        return instance
 
 
 class VoidSerializer(serializers.Serializer):

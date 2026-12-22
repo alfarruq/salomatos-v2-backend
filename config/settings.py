@@ -182,6 +182,7 @@ SPECTACULAR_SETTINGS = {
         "AttachmentKindEnum": "apps.imaging.models.Attachment.Kind",
         "BotAccountKindEnum": "apps.bot.models.BotAccount.Kind",
         "PaymentMethodEnum": "apps.billing.models.Payment.Method",
+        "ProcedureStatusEnum": "apps.dental.models.Procedure.Status",
     },
 }
 

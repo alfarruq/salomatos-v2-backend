@@ -297,9 +297,16 @@ class ProcedureViewSet(
         if not self.has_perm("patient:view_all") and procedure.doctor_id != self.request.membership.pk:
             raise PermissionDenied("You can only change your own procedures.")
 
+    @transaction.atomic
     def perform_update(self, serializer):
         self._ensure_own(serializer.instance)
+        doctor = serializer.validated_data.get("doctor")
+        if doctor is not None and not self.has_perm("patient:view_all") and doctor != self.request.membership:
+            raise PermissionDenied("You can only act as yourself.")
+        was_completed = serializer.instance.status == Procedure.Status.COMPLETED
         super().perform_update(serializer)
+        if not was_completed and serializer.instance.status == Procedure.Status.COMPLETED:
+            self._close_plan_item(serializer.instance)
 
     @transaction.atomic
     def perform_create(self, serializer):
