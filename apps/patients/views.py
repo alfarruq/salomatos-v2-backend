@@ -1,6 +1,6 @@
 import re
 
-from django.db.models import OuterRef, Q, Subquery
+from django.db.models import F, OuterRef, Q, Subquery
 from django.utils import timezone
 from django_filters import rest_framework as filters
 from drf_spectacular.utils import extend_schema
@@ -17,6 +17,7 @@ from apps.billing.balance import annotate_balance
 from apps.bot.credentials import issue_for_patient, reset
 from apps.bot.serializers import BotAccessSerializer
 from apps.bot.views import respond_with_access
+from apps.dental.models import Procedure
 from apps.patients.access import patient_filter
 from apps.patients.models import MedicalHistory, Patient
 from apps.patients.serializers import MedicalHistorySerializer, PatientSearchSerializer, PatientSerializer
@@ -98,8 +99,18 @@ class PatientViewSet(
         self._guard_primary_doctor(serializer)
         super().perform_update(serializer)
 
+    @staticmethod
+    def with_last_visit(queryset):
+        """Adds `last_visit_at` (latest live procedure) and orders newest visit first, never-treated last."""
+        last = (
+            Procedure.objects.live().filter(patient=OuterRef("pk")).order_by("-performed_at").values("performed_at")[:1]
+        )
+        return queryset.annotate(last_visit_at=Subquery(last)).order_by(
+            F("last_visit_at").desc(nulls_last=True), "full_name", "id"
+        )
+
     def list(self, request, *args, **kwargs):
-        page = self.paginate_queryset(self.filter_queryset(self.get_queryset()))
+        page = self.paginate_queryset(self.with_last_visit(self.filter_queryset(self.get_queryset())))
         record_many(request, AuditLog.Action.VIEW, page)
         return self.get_paginated_response(self.get_serializer(page, many=True).data)
 
@@ -131,7 +142,7 @@ class PatientViewSet(
             queryset = queryset.filter(registered_at__isnull=True).annotate(last_appointment_at=Subquery(last))
         elif not params.validated_data["include_leads"]:
             queryset = queryset.filter(registered_at__isnull=False)
-        page = self.paginate_queryset(queryset.order_by("full_name"))
+        page = self.paginate_queryset(self.with_last_visit(queryset))
         record_many(request, AuditLog.Action.VIEW, page)
         return self.get_paginated_response(self.get_serializer(page, many=True).data)
 

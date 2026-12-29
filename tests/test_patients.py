@@ -122,3 +122,21 @@ def test_doctor_sees_a_colleagues_patient_once_however_many_visits_are_booked(wo
     response = world.client(world.doctor_a).get("/api/v1/patients/")
     listed = [row["id"] for row in response.json()["results"]]
     assert listed.count(str(world.patient_a2.pk)) == 1
+
+
+def test_list_orders_by_last_visit_newest_first(world):
+    service = Service.objects.create(clinic=world.branch_a, name="Filling", price=300)
+    Procedure.objects.create(
+        clinic=world.branch_a,
+        patient=world.patient_a2,
+        doctor=world.doctor_a,
+        service=service,
+        unit_price=300,
+        performed_at=timezone.now(),
+    )
+    client = world.client(world.admin_a)
+    rows = client.get("/api/v1/patients/").json()["results"]
+    assert rows[0]["id"] == str(world.patient_a2.pk)
+    assert rows[0]["last_visit_at"] is not None
+    # Never treated: no date, listed after everyone who has one.
+    assert rows[-1]["last_visit_at"] is None
