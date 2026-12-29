@@ -24,6 +24,9 @@ class PatientSerializer(serializers.ModelSerializer):
     # Only on a leads-only search, to tell two people with the same name apart.
     last_appointment_at = serializers.DateTimeField(read_only=True, allow_null=True, default=None)
 
+    # Latest live procedure; only on the list and search, which annotate it.
+    last_visit_at = serializers.DateTimeField(read_only=True, allow_null=True, default=None)
+
     class Meta:
         model = Patient
         fields = [
@@ -43,6 +46,7 @@ class PatientSerializer(serializers.ModelSerializer):
             "registered_at",
             "is_lead",
             "last_appointment_at",
+            "last_visit_at",
             "debt",
         ]
         read_only_fields = ["id", "clinic", "archived_at", "created_at", "registered_at"]
