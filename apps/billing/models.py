@@ -41,3 +41,24 @@ class Payment(BaseModel):
 
     def __str__(self):
         return f"Payment {self.pk}"
+
+
+class PaymentEdit(BaseModel):
+    """One correction of a payment's amount, date, method or note, kept next to the payment.
+
+    The payment row is edited in place so balances and reports follow at once; the old
+    values stay here so the cash total of a past day can still be explained.
+    """
+
+    clinic = models.ForeignKey("tenancy.Clinic", on_delete=models.PROTECT, related_name="+")
+    payment = models.ForeignKey(Payment, on_delete=models.PROTECT, related_name="edits")
+    edited_by = models.ForeignKey("tenancy.Membership", on_delete=models.PROTECT, related_name="+")
+    # {field: [old, new]} as strings; amounts, dates and method codes only.
+    changes = models.JSONField(default=dict)
+    reason = models.CharField(max_length=255)
+
+    class Meta(BaseModel.Meta):
+        ordering = ["created_at"]
+
+    def __str__(self):
+        return f"PaymentEdit {self.pk}"
