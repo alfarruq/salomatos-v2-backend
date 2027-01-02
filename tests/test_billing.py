@@ -48,11 +48,11 @@ def test_voided_payment_does_not_count_and_needs_owner(world):
     assert admin.get(f"/api/v1/balances/{world.patient_a.pk}/").json()["debt"] == "1000.00"
 
 
-def test_payments_cannot_be_edited_or_deleted(world):
+def test_payments_cannot_be_edited_without_a_reason_or_deleted(world):
     admin = world.client(world.admin_a)
     payment = pay(admin, world.patient_a, "10").json()
     url = f"/api/v1/payments/{payment['id']}/"
-    assert admin.patch(url, {"amount": "1"}, format="json").status_code in {403, 405}
+    assert admin.patch(url, {"amount": "1"}, format="json").status_code == 400
     assert admin.delete(url).status_code in {403, 405}
 
 

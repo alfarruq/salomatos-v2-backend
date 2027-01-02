@@ -11,7 +11,7 @@ from apps.audit.models import AuditLog
 from apps.audit.services import record
 from apps.billing.balance import annotate_balance
 from apps.billing.models import Payment
-from apps.billing.serializers import PatientBalanceSerializer, PaymentSerializer
+from apps.billing.serializers import PatientBalanceSerializer, PaymentSerializer, PaymentUpdateSerializer
 from apps.dental.serializers import VoidSerializer
 from apps.patients.access import ensure_patient_visible, patient_filter
 from apps.patients.models import Patient
@@ -34,20 +34,26 @@ class PaymentViewSet(
     mixins.ListModelMixin,
     mixins.RetrieveModelMixin,
     mixins.CreateModelMixin,
+    mixins.UpdateModelMixin,
     viewsets.GenericViewSet,
 ):
-    """Payments are entered and voided, never edited or deleted."""
+    """Payments are entered, corrected with a reason (old values kept) and voided, never deleted."""
 
     queryset = Payment.objects.select_related("clinic", "patient", "received_by__user")
     serializer_class = PaymentSerializer
     filterset_class = PaymentFilter
+    http_method_names = ["get", "post", "patch", "head", "options"]
     organization_actions = frozenset({"list", "retrieve"})
     required_permissions = {
         "list": "payment:view",
         "retrieve": "payment:view",
         "create": "payment:manage",
+        "partial_update": "payment:manage",
         "void": "payment:void",
     }
+
+    def get_serializer_class(self):
+        return PaymentUpdateSerializer if self.action == "partial_update" else PaymentSerializer
 
     def scope_queryset(self, queryset):
         return queryset.filter(patient_filter(self.request), archived_at__isnull=True)
@@ -62,6 +68,18 @@ class PaymentViewSet(
         ensure_patient_visible(self.request, serializer.validated_data["patient"])
         serializer.validated_data["received_by"] = self.request.membership
         super().perform_create(serializer)
+
+    @extend_schema(request=PaymentUpdateSerializer, responses={200: PaymentSerializer})
+    @transaction.atomic
+    def partial_update(self, request, *args, **kwargs):
+        payment = self.get_object()
+        serializer = PaymentUpdateSerializer(
+            payment, data=request.data, partial=True, context=self.get_serializer_context()
+        )
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        record(request, AuditLog.Action.UPDATE, payment)
+        return Response(PaymentSerializer(payment, context=self.get_serializer_context()).data)
 
     @extend_schema(request=VoidSerializer, responses={200: PaymentSerializer})
     @action(detail=True, methods=["post"])
